@@ -1,9 +1,8 @@
-import {
-  equalWeightActive,
-  Frame,
-  type StrategyConfig,
-  WeightsStrategy,
-} from '../core/index';
+import { equalWeightActive, Frame } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
+import { sma } from '../../engine/data';
 
 export const config: StrategyConfig = {
   strategyName: 'SignalChangeDefensive',
@@ -36,12 +35,11 @@ export class SignalChangeDefensiveRotation extends WeightsStrategy {
 
   computeSignals(): Frame {
     const close = this.data.getFeature('adj_close');
-    const sma200 = this.data.getFeature('SMA_200_close');
+    const trend = sma(close.col('SPY'), paramsFor('signal-change-defensive', this.config).sma);
     return Frame.full(close.index, close.columns, 0).mapRows((row, i) => {
-      const date = close.index[i]!;
-      const sma = sma200.at(date, 'SPY');
-      if (Number.isNaN(sma)) return row;
-      const riskOn = close.iat(i, 'SPY') > sma;
+      const level = trend[i]!;
+      if (Number.isNaN(level)) return row;
+      const riskOn = close.iat(i, 'SPY') > level;
       const assets = riskOn
         ? SignalChangeDefensiveRotation.RISK_ON_ASSETS
         : SignalChangeDefensiveRotation.DEFENSIVE_ASSETS;
@@ -50,6 +48,6 @@ export class SignalChangeDefensiveRotation extends WeightsStrategy {
   }
 
   computeWeights(): Frame {
-    return equalWeightActive(this.signals, 0.5);
+    return equalWeightActive(this.signals, paramsFor('signal-change-defensive', this.config).cap);
   }
 }

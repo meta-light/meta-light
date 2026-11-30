@@ -1,4 +1,7 @@
-import { type Frame, type StrategyConfig, WeightsStrategy } from '../core/index';
+import { type Frame } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'DailyPartialDrift',
@@ -21,8 +24,6 @@ export const config: StrategyConfig = {
 };
 
 export class DailyPartialDrift extends WeightsStrategy {
-  static readonly LOOKBACK = 63;
-
   constructor(cfg: StrategyConfig = config) {
     super(cfg);
   }
@@ -30,7 +31,7 @@ export class DailyPartialDrift extends WeightsStrategy {
   private momentum(): Frame {
     const close = this.data.getFeature('adj_close');
     return close.zip(
-      close.shift(DailyPartialDrift.LOOKBACK),
+      close.shift(paramsFor('daily-partial-drift', this.config).lookback),
       (c, prev) => c / prev - 1,
     );
   }
@@ -43,6 +44,6 @@ export class DailyPartialDrift extends WeightsStrategy {
     const momentum = this.momentum()
       .clip(0)
       .map((m, i, j) => (this.signals.values[i]![j] === 1 ? m : 0));
-    return momentum.divRows(momentum.rowSum()).fillNaN(0).clip(-Infinity, 0.35);
+    return momentum.divRows(momentum.rowSum()).fillNaN(0).clip(-Infinity, paramsFor('daily-partial-drift', this.config).cap);
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getContractSpec } from '../strategies/engine/execution/contract-spec';
-import type { DataBar } from '../strategies/engine/index';
+import { getContractSpec } from './execution/contract-spec';
+import type { DataBar } from './data';
 import { periodsPerYear, runStrategy } from './run';
 
 const DAY = 86_400_000;

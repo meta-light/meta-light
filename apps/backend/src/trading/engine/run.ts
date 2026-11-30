@@ -1,20 +1,20 @@
-import {
-  pctChange,
-  type CommissionScheme,
-  type SlippageModel,
-  type StrategyConfig,
-} from '../strategies/core/index';
-import {
-  Backtester,
-  type BacktesterOptions,
-  type BacktestResult,
-  BarData,
-  type DataBar,
-} from '../strategies/engine/index';
-import { getContractSpec } from '../strategies/engine/execution/contract-spec';
-import { toMs } from '../strategies/engine/metrics/series';
+import { Frame, pctChange } from '../core/frame';
+import { type CommissionScheme, type SlippageModel, type StrategyConfig } from '../core/types';
+import { Backtester, type BacktesterOptions, type BacktestResult } from './backtester';
+import { BarData, type DataBar } from './data';
+import { getContractSpec } from './execution/contract-spec';
+import { FixedBpsWeightCostModel } from './portfolio/weight-cost';
+import { type FundingRate, fundingPerBar } from './portfolio/funding';
+import { intervalMs } from '../data/interval';
+import { toMs } from './metrics/series';
 import { createFetchSeries, type FetchSeries } from '../cycle/series';
+import { overlayOn, overlayRiskModel, parseOverlay } from './risk/overlay';
+import { RiskModelChain } from './risk/base';
+import { defaultRiskModel } from './risk/factory';
+import { AssetLeverageCap } from './risk/max-leverage';
+import { deepMerge, PARAMS } from '../config';
 import { getStrategy, type StrategyEntry } from './registry';
+import { membershipMask, type Membership } from './universe';
 
 export interface BarRequest {
   asset: string;
@@ -27,6 +27,10 @@ export type FetchBars = (request: BarRequest) => Promise<DataBar[]>;
 
 export interface RunOptions {
   strategy: string;
+  entry?: StrategyEntry;
+  /** Deep-merged over the strategy's config.params, which paramsFor merges over config.ts. */
+  params?: object;
+  maxPositionSize?: number;
   assets?: string[];
   start?: string;
   end?: string;
@@ -37,6 +41,13 @@ export interface RunOptions {
   fetchSeries?: FetchSeries;
   costs?: { commission?: CommissionScheme; slippage?: SlippageModel };
   backtester?: BacktesterOptions;
+  fetchFunding?: (asset: string, startMs: number, endMs: number) => Promise<readonly FundingRate[]>;
+  /**
+   * Who may be held when, from `rankUniverse`; `assets` should be its `universeAssets`. Assets then join and
+   * leave mid-run instead of the start being trimmed to the latest first bar.
+   */
+  universe?: readonly Membership[];
+  maxLeverage?: Readonly<Record<string, number>>;
 }
 
 export interface RunResult {
@@ -46,7 +57,7 @@ export interface RunResult {
 }
 
 export async function runStrategy(options: RunOptions): Promise<RunResult> {
-  const entry = getStrategy(options.strategy);
+  const entry = options.entry ?? getStrategy(options.strategy);
   const assets = resolveAssets(entry, options.assets);
   const config = withOverrides(entry, assets, options);
   const { start, end } = config.backtestPeriod;
@@ -57,18 +68,96 @@ export async function runStrategy(options: RunOptions): Promise<RunResult> {
   await addSeries(data, config, interval, options.fetchSeries);
 
   const benchmark = data.getFeature('adj_close').col(assets[0]!);
+  const funding = options.fetchFunding && (await loadFunding(assets, data.dates, intervalMs(interval), options.fetchFunding));
+  if (funding?.feature) data.addFeature('funding', funding.feature);
   const backtester = new Backtester(entry.create(config), data, {
     benchmarkReturns: { index: data.dates, values: pctChange(benchmark) },
     periodsPerYear: periodsPerYear(interval, assets),
+    ...withLeverageCap(overlayModel(entry, config), config, options.maxLeverage),
+    ...weightCost(options.costs),
+    ...funding?.options,
+    ...(options.universe && { universe: membershipMask(options.universe, data.getFeature('close')) }),
     ...options.backtester,
   });
   const result = backtester.run();
   result.warnings.unshift(
     ...assetClassWarnings(entry, assets),
     ...loaded.warnings,
+    ...(funding?.warnings ?? []),
     ...warmupWarnings(config, data.dates.length),
   );
   return { strategy: entry.id, config, result };
+}
+
+/**
+ * Weights mode never reads config.commission/slippage and would charge the backtester's 1 bp default, so
+ * `costs` also sets the turnover charge to their summed bps. A per-share commission has no turnover form
+ * and leaves the default in place.
+ */
+function weightCost(costs: RunOptions['costs']): Pick<BacktesterOptions, 'weightCostModel'> {
+  const { commission, slippage } = costs ?? {};
+  if (!commission && !slippage) return {};
+  if (commission && commission.type !== 'fixed_bps') return {};
+  const fee = commission?.bps ?? 0;
+  const assetBps = Object.fromEntries(Object.entries(slippage?.perAsset ?? {}).map(([a, bps]) => [a, fee + bps]));
+  return { weightCostModel: new FixedBpsWeightCostModel(fee + (slippage?.bps ?? 0), 0, assetBps) };
+}
+
+async function loadFunding(
+  assets: readonly string[],
+  dates: readonly string[],
+  step: number,
+  fetch: NonNullable<RunOptions['fetchFunding']>,
+): Promise<{ options: Pick<BacktesterOptions, 'funding'>; feature?: Frame; warnings: string[] } | undefined> {
+  if (!dates.length) return undefined;
+  const first = toMs(dates[0]!);
+  const end = toMs(dates[dates.length - 1]!) + step + 1;
+  const warnings: string[] = [];
+  const rates: Record<string, readonly FundingRate[]> = {};
+  for (const asset of assets) {
+    const series = await fetch(asset, first, end);
+    if (!series.length) continue;
+    rates[asset] = series;
+    const from = series.reduce((m, r) => Math.min(m, r[0]), Infinity);
+    if (from > first + step + 3_600_000)
+      warnings.push(`${asset}: no funding data before ${new Date(from).toISOString().slice(0, 10)}; bars before it pay none`);
+  }
+  if (!Object.keys(rates).length) return { options: {}, warnings };
+  const funding = fundingPerBar(dates, rates, step);
+  return { options: { funding }, feature: fundingFeature(funding, rates, step), warnings };
+}
+
+/**
+ * The charge frame as a strategy feature: rows before an asset's first payment read NaN rather than the 0 the
+ * charge uses, so missing history can't pass for neutral funding. Row t holds payments in (t, t + step], all
+ * settled by bar t's close, when weights set on row t take effect.
+ */
+function fundingFeature(funding: Frame, rates: Readonly<Record<string, readonly FundingRate[]>>, step: number): Frame {
+  const firstPaid = funding.columns.map((a) => Math.round(rates[a]!.reduce((m, r) => Math.min(m, r[0]), Infinity) / 3_600_000) * 3_600_000);
+  const values = funding.values.map((row, i) => {
+    const end = toMs(funding.index[i]!) + step;
+    return row.map((v, j) => (end < firstPaid[j]! ? NaN : v));
+  });
+  return new Frame(funding.index, funding.columns, values);
+}
+
+function overlayModel(entry: StrategyEntry, config: StrategyConfig): Pick<BacktesterOptions, 'riskModel'> {
+  const defaults = (PARAMS as Record<string, { overlay?: object }>)[entry.id]?.overlay;
+  const overlay = parseOverlay(deepMerge(defaults, (config.params as { overlay?: object } | undefined)?.overlay));
+  if (!overlayOn(overlay)) return {};
+  if (entry.mode !== 'weights') throw new Error(`${entry.id} places orders; overlays adjust weights only`);
+  return { riskModel: overlayRiskModel(config, overlay) };
+}
+
+function withLeverageCap(
+  base: Pick<BacktesterOptions, 'riskModel'>,
+  config: StrategyConfig,
+  max: RunOptions['maxLeverage'],
+): Pick<BacktesterOptions, 'riskModel'> {
+  if (!max) return base;
+  const inner = base.riskModel === undefined ? defaultRiskModel(config) : base.riskModel;
+  const cap = new AssetLeverageCap(max);
+  return { riskModel: inner ? new RiskModelChain([inner, cap]) : cap };
 }
 
 async function addSeries(
@@ -133,6 +222,8 @@ function withOverrides(
     benchmarkName: `${assets[0]} buy and hold`,
     ...(options.costs?.commission && { commission: options.costs.commission }),
     ...(options.costs?.slippage && { slippage: options.costs.slippage }),
+    ...(options.params && { params: deepMerge(base.params ?? {}, options.params) }),
+    ...(options.maxPositionSize !== undefined && { maxPositionSize: options.maxPositionSize }),
   };
 }
 
@@ -168,6 +259,7 @@ async function loadBars(
     return list;
   });
 
+  if (options.universe) return { bars: Object.fromEntries(assets.map((a, i) => [a, inPeriod[i]!])), warnings: [] };
   const firsts = inPeriod.map((list) => toMs(list[0]!.timestamp));
   const common = Math.max(...firsts);
   const warnings: string[] = [];

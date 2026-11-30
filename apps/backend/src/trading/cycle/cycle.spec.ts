@@ -1,7 +1,7 @@
 import { runStrategy } from '../engine/run';
-import { Frame } from '../strategies/core/index';
-import { BarData, type DataBar, type SeriesPoint } from '../strategies/engine/index';
-import { MaRegimeGate } from '../strategies/engine/risk/index';
+import { Frame } from '../core/frame';
+import { BarData, type DataBar, type SeriesPoint } from '../engine/data';
+import { MaRegimeGate } from '../engine/risk/ma-regime';
 import { snapshot } from './cli';
 import { daysSinceHigh, holdUntil, puellMultiple, rollingCorr } from './indicators';
 import { createFetchSeries, m2FromCsv } from './series';

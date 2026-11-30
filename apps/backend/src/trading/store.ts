@@ -62,3 +62,16 @@ export const getStore = (): KvStore => (current ??= diskStore(DEFAULT_CACHE_DIR)
 export const setStore = (store: KvStore | null): void => {
   current = store;
 };
+
+export async function cachedJson<T>(key: string, fetcher: () => Promise<T>, keep: boolean | ((value: T) => boolean) = true): Promise<T> {
+  const store = getStore();
+  const hit = await store.get(key);
+  if (hit != null) {
+    try {
+      return JSON.parse(hit) as T;
+    } catch {}
+  }
+  const value = await fetcher();
+  if (typeof keep === 'function' ? keep(value) : keep) await store.put(key, JSON.stringify(value));
+  return value;
+}

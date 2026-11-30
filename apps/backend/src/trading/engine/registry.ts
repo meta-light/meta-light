@@ -1,64 +1,26 @@
-import type { Strategy, StrategyConfig } from '../strategies/core/index';
-import * as adxTrend from '../strategies/weights/adx-trend';
-import * as bollingerBands from '../strategies/weights/bollinger-bands';
+import type { Strategy } from '../core/strategy';
+import type { StrategyConfig } from '../core/types';
 import * as bollingerReversion from '../strategies/weights/bollinger-reversion';
-import * as combinedMomentum from '../strategies/weights/combined-momentum';
-import * as continuousFuturesTrend from '../strategies/weights/continuous-futures-trend';
 import * as cycleConfluence from '../strategies/weights/cycle-confluence';
-import * as crossSectionalMomentum from '../strategies/weights/cross-sectional-momentum';
-import * as crossSectionalReversal from '../strategies/weights/cross-sectional-reversal';
 import * as dailyPartialDrift from '../strategies/weights/daily-partial-drift';
-import * as emaCrossover from '../strategies/weights/ema-crossover';
-import * as fxCrossSectionalMomentum from '../strategies/weights/fx-cross-sectional-momentum';
-import * as fxTimeSeriesMomentum from '../strategies/weights/fx-time-series-momentum';
-import * as intraday1hSmaTrend from '../strategies/weights/intraday-1h-sma-trend';
-import * as intraday1mEmaScalp from '../strategies/weights/intraday-1m-ema-scalp';
-import * as intradayRsi15m from '../strategies/weights/intraday-rsi-15m';
-import * as liquidityBased from '../strategies/weights/liquidity-based';
-import * as macdSignal from '../strategies/weights/macd-signal';
+import * as fundingCarry from '../strategies/weights/funding-carry';
 import * as macdTrend from '../strategies/weights/macd-trend';
-import * as meanReversion from '../strategies/weights/mean-reversion';
 import * as mvrvAccumulation from '../strategies/weights/mvrv-accumulation';
-import * as monthlyCircuitBreaker from '../strategies/weights/monthly-circuit-breaker';
-import * as monthlyDriftEtf from '../strategies/weights/monthly-drift-etf';
 import * as monthlyInverseVol from '../strategies/weights/monthly-inverse-vol';
-import * as pairsHedgeRatio from '../strategies/weights/pairs-hedge-ratio';
-import * as pairsRatioZscore from '../strategies/weights/pairs-ratio-zscore';
-import * as patternRecognition from '../strategies/weights/pattern-recognition';
-import * as quarterlyDualMomentum from '../strategies/weights/quarterly-dual-momentum';
-import * as quarterlyTeCostGate from '../strategies/weights/quarterly-te-cost-gate';
-import * as riskParityCapped from '../strategies/weights/risk-parity-capped';
-import * as riskParityMultiasset from '../strategies/weights/risk-parity-multiasset';
-import * as rsiOversoldOverbought from '../strategies/weights/rsi-oversold-overbought';
 import * as signalChangeDefensive from '../strategies/weights/signal-change-defensive';
 import * as signalConfluence from '../strategies/weights/signal-confluence';
-import * as smaCrossover from '../strategies/weights/sma-crossover';
-import * as smaDaily from '../strategies/weights/sma-daily';
-import * as stochasticOscillator from '../strategies/weights/stochastic-oscillator';
-import * as volTargetMomentum from '../strategies/weights/vol-target-momentum';
-import * as volTargetTrend from '../strategies/weights/vol-target-trend';
-import * as weeklyRsiReversion from '../strategies/weights/weekly-rsi-reversion';
 import * as wmaAccumulation from '../strategies/weights/wma-accumulation';
-import * as bracketRsiReversion from '../strategies/orders/bracket-rsi-reversion';
-import * as bracketTrend from '../strategies/orders/bracket-trend';
-import * as futuresDonchianContracts from '../strategies/orders/futures-donchian-contracts';
-import * as fxMomentumLots from '../strategies/orders/fx-momentum-lots';
+import * as legacy from '../strategies/weights/legacy';
+import * as portfolio from '../strategies/weights/portfolio';
+import * as templates from '../strategies/weights/templates';
+import * as atrTarget from '../strategies/orders/atr-target';
+import * as breakout from '../strategies/orders/breakout';
+import * as crossover from '../strategies/orders/crossover';
+import * as rsi from '../strategies/orders/rsi';
 import * as intraday30mStopBreakout from '../strategies/orders/intraday-30m-stop-breakout';
-import * as intraday5mBracketReversion from '../strategies/orders/intraday-5m-bracket-reversion';
-import * as limitRsiDip from '../strategies/orders/limit-rsi-dip';
 import * as limitTrendPullback from '../strategies/orders/limit-trend-pullback';
-import * as marketRsiReversion from '../strategies/orders/market-rsi-reversion';
-import * as marketSmaCross from '../strategies/orders/market-sma-cross';
 import * as monthlyRotationOrders from '../strategies/orders/monthly-rotation-orders';
 import * as ocoDipOrBreakout from '../strategies/orders/oco-dip-or-breakout';
-import * as signalChangeRotationOrders from '../strategies/orders/signal-change-rotation-orders';
-import * as stopBreakoutEntry from '../strategies/orders/stop-breakout-entry';
-import * as stopLimitBreakout from '../strategies/orders/stop-limit-breakout';
-import * as stopLimitProtection from '../strategies/orders/stop-limit-protection';
-import * as stopLossProtection from '../strategies/orders/stop-loss-protection';
-import * as trailingStopLimit from '../strategies/orders/trailing-stop-limit';
-import * as trailingStopRsi from '../strategies/orders/trailing-stop-rsi';
-import * as trailingStopTrend from '../strategies/orders/trailing-stop-trend';
 
 export type StrategyMode = 'weights' | 'orders';
 
@@ -103,12 +65,12 @@ const ENTRIES: StrategyEntry[] = [
   def('wma-accumulation', 'weights', wmaAccumulation, wmaAccumulation.WMAAccumulation, BTC_ONLY),
   def('mvrv-accumulation', 'weights', mvrvAccumulation, mvrvAccumulation.MVRVAccumulation, BTC_ONLY),
   def('cycle-confluence', 'weights', cycleConfluence, cycleConfluence.CycleConfluence, BTC_ONLY),
-  def('adx-trend', 'weights', adxTrend, adxTrend.ADXTrend),
+  def('adx-trend', 'weights', legacy.ADXTrend, legacy.ADXTrend),
   def(
     'bollinger-bands',
     'weights',
-    bollingerBands,
-    bollingerBands.BollingerBands,
+    legacy.BollingerBands,
+    legacy.BollingerBands,
   ),
   def(
     'bollinger-reversion',
@@ -119,28 +81,28 @@ const ENTRIES: StrategyEntry[] = [
   def(
     'combined-momentum',
     'weights',
-    combinedMomentum,
-    combinedMomentum.CombinedMomentum,
+    legacy.CombinedMomentum,
+    legacy.CombinedMomentum,
   ),
   def(
     'continuous-futures-trend',
     'weights',
-    continuousFuturesTrend,
-    continuousFuturesTrend.ContinuousFuturesTrend,
+    portfolio.ContinuousFuturesTrend,
+    portfolio.ContinuousFuturesTrend,
     { assetClass: 'futures' },
   ),
   def(
     'cross-sectional-momentum',
     'weights',
-    crossSectionalMomentum,
-    crossSectionalMomentum.CrossSectionalMomentum,
+    portfolio.CrossSectionalMomentum,
+    portfolio.CrossSectionalMomentum,
     { minAssets: 6 },
   ),
   def(
     'cross-sectional-reversal',
     'weights',
-    crossSectionalReversal,
-    crossSectionalReversal.CrossSectionalReversal,
+    portfolio.CrossSectionalReversal,
+    portfolio.CrossSectionalReversal,
     { minAssets: 6 },
   ),
   def(
@@ -149,59 +111,60 @@ const ENTRIES: StrategyEntry[] = [
     dailyPartialDrift,
     dailyPartialDrift.DailyPartialDrift,
   ),
-  def('ema-crossover', 'weights', emaCrossover, emaCrossover.EMACrossover),
+  def('ema-crossover', 'weights', legacy.EMACrossover, legacy.EMACrossover),
   def(
     'fx-cross-sectional-momentum',
     'weights',
-    fxCrossSectionalMomentum,
-    fxCrossSectionalMomentum.FXCrossSectionalMomentum,
+    portfolio.FXCrossSectionalMomentum,
+    portfolio.FXCrossSectionalMomentum,
     { minAssets: 2, assetClass: 'fx' },
   ),
   def(
     'fx-time-series-momentum',
     'weights',
-    fxTimeSeriesMomentum,
-    fxTimeSeriesMomentum.FXTimeSeriesMomentum,
+    portfolio.FXTimeSeriesMomentum,
+    portfolio.FXTimeSeriesMomentum,
     { assetClass: 'fx' },
   ),
   def(
     'intraday-1h-sma-trend',
     'weights',
-    intraday1hSmaTrend,
-    intraday1hSmaTrend.IntradaySMATrend1h,
+    templates.IntradaySMATrend1h,
+    templates.IntradaySMATrend1h,
   ),
   def(
     'intraday-1m-ema-scalp',
     'weights',
-    intraday1mEmaScalp,
-    intraday1mEmaScalp.IntradayEMAScalp1m,
+    templates.IntradayEMAScalp1m,
+    templates.IntradayEMAScalp1m,
   ),
   def(
     'intraday-rsi-15m',
     'weights',
-    intradayRsi15m,
-    intradayRsi15m.IntradayRSI15m,
+    templates.IntradayRSI15m,
+    templates.IntradayRSI15m,
   ),
   def(
     'liquidity-based',
     'weights',
-    liquidityBased,
-    liquidityBased.LiquidityBased,
+    legacy.LiquidityBased,
+    legacy.LiquidityBased,
   ),
-  def('macd-signal', 'weights', macdSignal, macdSignal.MACDSignal),
+  def('macd-signal', 'weights', legacy.MACDSignal, legacy.MACDSignal),
   def('macd-trend', 'weights', macdTrend, macdTrend.MACDTrend),
-  def('mean-reversion', 'weights', meanReversion, meanReversion.MeanReversion),
+  def('funding-carry', 'weights', fundingCarry, fundingCarry.FundingCarry, PORTFOLIO),
+  def('mean-reversion', 'weights', legacy.MeanReversion, legacy.MeanReversion),
   def(
     'monthly-circuit-breaker',
     'weights',
-    monthlyCircuitBreaker,
-    monthlyCircuitBreaker.MonthlyCircuitBreaker,
+    portfolio.MonthlyCircuitBreaker,
+    portfolio.MonthlyCircuitBreaker,
   ),
   def(
     'monthly-drift-etf',
     'weights',
-    monthlyDriftEtf,
-    monthlyDriftEtf.MonthlyDriftETFTrend,
+    portfolio.MonthlyDriftETFTrend,
+    portfolio.MonthlyDriftETFTrend,
   ),
   def(
     'monthly-inverse-vol',
@@ -213,56 +176,56 @@ const ENTRIES: StrategyEntry[] = [
   def(
     'pairs-hedge-ratio',
     'weights',
-    pairsHedgeRatio,
-    pairsHedgeRatio.PairsHedgeRatio,
+    portfolio.PairsHedgeRatio,
+    portfolio.PairsHedgeRatio,
     PAIR,
   ),
   def(
     'pairs-ratio-zscore',
     'weights',
-    pairsRatioZscore,
-    pairsRatioZscore.PairsRatioZScore,
+    portfolio.PairsRatioZScore,
+    portfolio.PairsRatioZScore,
     PAIR,
   ),
   def(
     'pattern-recognition',
     'weights',
-    patternRecognition,
-    patternRecognition.PatternRecognition,
+    legacy.PatternRecognition,
+    legacy.PatternRecognition,
   ),
   def(
     'quarterly-dual-momentum',
     'weights',
-    quarterlyDualMomentum,
-    quarterlyDualMomentum.QuarterlyDualMomentum,
+    portfolio.QuarterlyDualMomentum,
+    portfolio.QuarterlyDualMomentum,
     PORTFOLIO,
   ),
   def(
     'quarterly-te-cost-gate',
     'weights',
-    quarterlyTeCostGate,
-    quarterlyTeCostGate.QuarterlyTECostGate,
+    portfolio.QuarterlyTECostGate,
+    portfolio.QuarterlyTECostGate,
     PORTFOLIO,
   ),
   def(
     'risk-parity-capped',
     'weights',
-    riskParityCapped,
-    riskParityCapped.RiskParityCapped,
+    portfolio.RiskParityCapped,
+    portfolio.RiskParityCapped,
     PORTFOLIO,
   ),
   def(
     'risk-parity-multiasset',
     'weights',
-    riskParityMultiasset,
-    riskParityMultiasset.RiskParityMultiAsset,
+    portfolio.RiskParityMultiAsset,
+    portfolio.RiskParityMultiAsset,
     PORTFOLIO,
   ),
   def(
     'rsi-oversold-overbought',
     'weights',
-    rsiOversoldOverbought,
-    rsiOversoldOverbought.RSIOversoldOverbought,
+    legacy.RSIOversoldOverbought,
+    legacy.RSIOversoldOverbought,
   ),
   def(
     'signal-change-defensive',
@@ -277,52 +240,52 @@ const ENTRIES: StrategyEntry[] = [
     signalConfluence,
     signalConfluence.SignalConfluence,
   ),
-  def('sma-crossover', 'weights', smaCrossover, smaCrossover.SMACrossover),
-  def('sma-daily', 'weights', smaDaily, smaDaily.DailySMATrend),
+  def('sma-crossover', 'weights', legacy.SMACrossover, legacy.SMACrossover),
+  def('sma-daily', 'weights', templates.DailySMATrend, templates.DailySMATrend),
   def(
     'stochastic-oscillator',
     'weights',
-    stochasticOscillator,
-    stochasticOscillator.StochasticOscillator,
+    legacy.StochasticOscillator,
+    legacy.StochasticOscillator,
   ),
   def(
     'vol-target-momentum',
     'weights',
-    volTargetMomentum,
-    volTargetMomentum.VolTargetMomentum,
+    portfolio.VolTargetMomentum,
+    portfolio.VolTargetMomentum,
     PORTFOLIO,
   ),
   def(
     'vol-target-trend',
     'weights',
-    volTargetTrend,
-    volTargetTrend.VolTargetTrend,
+    portfolio.VolTargetTrend,
+    portfolio.VolTargetTrend,
   ),
   def(
     'weekly-rsi-reversion',
     'weights',
-    weeklyRsiReversion,
-    weeklyRsiReversion.WeeklyRSIReversion,
+    templates.WeeklyRSIReversion,
+    templates.WeeklyRSIReversion,
   ),
   def(
     'bracket-rsi-reversion',
     'orders',
-    bracketRsiReversion,
-    bracketRsiReversion.BracketRSIReversion,
+    rsi.BracketRSIReversion,
+    rsi.BracketRSIReversion,
   ),
-  def('bracket-trend', 'orders', bracketTrend, bracketTrend.BracketTrend),
+  def('bracket-trend', 'orders', crossover.BracketTrend, crossover.BracketTrend),
   def(
     'futures-donchian-contracts',
     'orders',
-    futuresDonchianContracts,
-    futuresDonchianContracts.FuturesDonchianContracts,
+    atrTarget.FuturesDonchianContracts,
+    atrTarget.FuturesDonchianContracts,
     { assetClass: 'futures' },
   ),
   def(
     'fx-momentum-lots',
     'orders',
-    fxMomentumLots,
-    fxMomentumLots.FXMomentumLots,
+    atrTarget.FXMomentumLots,
+    atrTarget.FXMomentumLots,
     { assetClass: 'fx' },
   ),
   def(
@@ -334,10 +297,10 @@ const ENTRIES: StrategyEntry[] = [
   def(
     'intraday-5m-bracket-reversion',
     'orders',
-    intraday5mBracketReversion,
-    intraday5mBracketReversion.IntradayBracketReversion5m,
+    rsi.IntradayBracketReversion5m,
+    rsi.IntradayBracketReversion5m,
   ),
-  def('limit-rsi-dip', 'orders', limitRsiDip, limitRsiDip.LimitRSIDipBuyer),
+  def('limit-rsi-dip', 'orders', rsi.LimitRSIDipBuyer, rsi.LimitRSIDipBuyer),
   def(
     'limit-trend-pullback',
     'orders',
@@ -347,14 +310,14 @@ const ENTRIES: StrategyEntry[] = [
   def(
     'market-rsi-reversion',
     'orders',
-    marketRsiReversion,
-    marketRsiReversion.MarketRSIReversion,
+    rsi.MarketRSIReversion,
+    rsi.MarketRSIReversion,
   ),
   def(
     'market-sma-cross',
     'orders',
-    marketSmaCross,
-    marketSmaCross.MarketSMACrossover,
+    crossover.MarketSMACrossover,
+    crossover.MarketSMACrossover,
   ),
   def(
     'monthly-rotation-orders',
@@ -372,50 +335,50 @@ const ENTRIES: StrategyEntry[] = [
   def(
     'signal-change-rotation-orders',
     'orders',
-    signalChangeRotationOrders,
-    signalChangeRotationOrders.SignalChangeRotationOrders,
+    crossover.SignalChangeRotationOrders,
+    crossover.SignalChangeRotationOrders,
   ),
   def(
     'stop-breakout-entry',
     'orders',
-    stopBreakoutEntry,
-    stopBreakoutEntry.StopBreakoutEntry,
+    breakout.StopBreakoutEntry,
+    breakout.StopBreakoutEntry,
   ),
   def(
     'stop-limit-breakout',
     'orders',
-    stopLimitBreakout,
-    stopLimitBreakout.StopLimitBreakout,
+    breakout.StopLimitBreakout,
+    breakout.StopLimitBreakout,
   ),
   def(
     'stop-limit-protection',
     'orders',
-    stopLimitProtection,
-    stopLimitProtection.StopLimitProtection,
+    crossover.StopLimitProtection,
+    crossover.StopLimitProtection,
   ),
   def(
     'stop-loss-protection',
     'orders',
-    stopLossProtection,
-    stopLossProtection.ProtectiveStopLoss,
+    crossover.ProtectiveStopLoss,
+    crossover.ProtectiveStopLoss,
   ),
   def(
     'trailing-stop-limit',
     'orders',
-    trailingStopLimit,
-    trailingStopLimit.TrailingStopLimitTrend,
+    crossover.TrailingStopLimitTrend,
+    crossover.TrailingStopLimitTrend,
   ),
   def(
     'trailing-stop-rsi',
     'orders',
-    trailingStopRsi,
-    trailingStopRsi.TrailingStopRSI,
+    rsi.TrailingStopRSI,
+    rsi.TrailingStopRSI,
   ),
   def(
     'trailing-stop-trend',
     'orders',
-    trailingStopTrend,
-    trailingStopTrend.TrailingStopTrend,
+    crossover.TrailingStopTrend,
+    crossover.TrailingStopTrend,
   ),
 ];
 

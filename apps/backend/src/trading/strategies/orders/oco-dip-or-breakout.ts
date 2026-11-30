@@ -1,10 +1,7 @@
-import {
-  type Bar,
-  compactDate,
-  OrdersStrategy,
-  round2,
-  type StrategyConfig,
-} from '../core/index';
+import { type Bar, type StrategyConfig } from '../../core/types';
+import { compactDate, round2 } from '../../core/indicators';
+import { OrdersStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'OCODipOrBreakout',
@@ -36,6 +33,7 @@ export class OCODipOrBreakout extends OrdersStrategy {
     positions: Record<string, number>,
     nav: number,
   ): void {
+    const p = paramsFor('oco-dip-or-breakout', this.config);
     for (const inst of this.instruments) {
       const count = (this.barCount[inst] = (this.barCount[inst] ?? 0) + 1);
       const bar = bars[inst]!;
@@ -52,7 +50,7 @@ export class OCODipOrBreakout extends OrdersStrategy {
           this.ocoLive[inst] = false;
       }
 
-      if (pos > 0 && count - (this.entryBar[inst] ?? 0) >= 10) {
+      if (pos > 0 && count - (this.entryBar[inst] ?? 0) >= p.hold) {
         this.cancelAll(inst);
         this.submit({
           instrument: inst,
@@ -65,9 +63,9 @@ export class OCODipOrBreakout extends OrdersStrategy {
       }
 
       if (pos === 0 && !this.ocoLive[inst]) {
-        if (count % 5 !== 0) continue;
+        if (count % p.every !== 0) continue;
 
-        const shares = this.unitsFor(inst, nav * 0.1, bar.close);
+        const shares = this.unitsFor(inst, nav * p.size, bar.close);
         if (shares <= 0) continue;
 
         const ocoPairId = `${inst}_${compactDate(date)}_dip_or_breakout`;
@@ -76,18 +74,18 @@ export class OCODipOrBreakout extends OrdersStrategy {
           side: 'buy',
           quantity: shares,
           orderType: 'oco',
-          limitPrice: round2(bar.close * 0.98),
+          limitPrice: round2(bar.close * p.dip),
           ocoPairId,
-          expiresAfterBars: 5,
+          expiresAfterBars: p.expires,
         });
         this.submit({
           instrument: inst,
           side: 'buy',
           quantity: shares,
           orderType: 'oco',
-          stopPrice: round2(bar.close * 1.02),
+          stopPrice: round2(bar.close * p.breakout),
           ocoPairId,
-          expiresAfterBars: 5,
+          expiresAfterBars: p.expires,
         });
         this.ocoLive[inst] = true;
       }

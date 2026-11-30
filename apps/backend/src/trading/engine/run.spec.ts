@@ -1,6 +1,10 @@
-import type { DataBar, SeriesPoint } from '../strategies/engine/index';
+import type { DataBar, SeriesPoint } from './data';
 import { REGISTRY, type StrategyEntry } from './registry';
 import { type BarRequest, runStrategy } from './run';
+import { Frame } from '../core/frame';
+import { FixedBpsWeightCostModel, solveRecursiveWeightCosts } from './portfolio/weight-cost';
+import { FixedBpsSlippage } from './execution/slippage';
+import { FundingCostModel, type FundingRate, fundingPerBar } from './portfolio/funding';
 
 const START = '2022-01-01';
 const DAYS = 600;
@@ -51,6 +55,13 @@ function assetsFor(entry: StrategyEntry): string[] {
 const fetchSeries = async (): Promise<SeriesPoint[]> =>
   syntheticBars(7).map((b, i) => [b.timestamp, 0.5 + (i % 50) / 10]);
 
+const syntheticFunding = async (asset: string, from: number, to: number): Promise<FundingRate[]> => {
+  const out: FundingRate[] = [];
+  const tilt = asset.length % 5;
+  for (let t = from + 3_600_000; t < to; t += 3_600_000) out.push([t, 1e-5 * (tilt + Math.sin(t / 864e6))]);
+  return out;
+};
+
 function barsFor(assets: string[]): Record<string, DataBar[]> {
   return Object.fromEntries(assets.map((a, i) => [a, syntheticBars(i + 1)]));
 }
@@ -58,10 +69,10 @@ function barsFor(assets: string[]): Record<string, DataBar[]> {
 describe('registry', () => {
   it('lists every weights and orders template once', () => {
     const ids = [...REGISTRY.keys()];
-    expect(ids).toHaveLength(60);
+    expect(ids).toHaveLength(61);
     expect(
       ids.filter((id) => REGISTRY.get(id)!.mode === 'weights'),
-    ).toHaveLength(40);
+    ).toHaveLength(41);
     for (const id of [
       'sma-crossover',
       'signal-confluence',
@@ -93,6 +104,7 @@ describe('runStrategy on synthetic bars', () => {
       capital: 50_000,
       bars: barsFor(assets),
       fetchSeries,
+      ...(id === 'funding-carry' && { fetchFunding: syntheticFunding }),
     });
 
     expect(config.instruments).toEqual(assets);
@@ -119,6 +131,27 @@ describe('runStrategy on synthetic bars', () => {
       row.some((v) => v !== 0),
     );
     expect(traded, 'took a position').toBe(true);
+  });
+
+  it('charges weights strategies the passed costs as turnover bps', async () => {
+    const run = (costs?: Parameters<typeof runStrategy>[0]['costs']) =>
+      runStrategy({
+        strategy: 'sma-crossover',
+        assets: ['DOGE-USD'],
+        bars: { 'DOGE-USD': syntheticBars(9) },
+        start: START,
+        end: '2030-01-01',
+        ...(costs && { costs }),
+      }).then((r) => r.result.transactionCosts.reduce((a, b) => a + b, 0));
+    const oneBp = await run();
+    const fifteen = await run({
+      commission: { type: 'fixed_bps', bps: 10 },
+      slippage: { type: 'fixed_bps', bps: 5 },
+    });
+    expect(oneBp).toBeGreaterThan(0);
+    // Costs shrink NAV, which shrinks later trades, so it lands just under 15x.
+    expect(fifteen / oneBp).toBeGreaterThan(13);
+    expect(fifteen / oneBp).toBeLessThan(15.01);
   });
 
   it('trims bars to the period (end exclusive)', async () => {
@@ -201,5 +234,173 @@ describe('runStrategy rejects bad requests', () => {
     await expect(
       runStrategy({ strategy: 'sma-crossover', assets: ['AAPL'] }),
     ).rejects.toThrow(/pass either bars or fetchBars/);
+  });
+});
+
+describe('solveRecursiveWeightCosts', () => {
+  it('converges when costs leave net NAV far below gross NAV', () => {
+    const n = 200;
+    const index = Array.from({ length: n }, (_, i) => `t${i}`);
+    const price = index.map((_, i) => 100 * 1.01 ** i);
+    const weight = index.map((_, i) => (i % 2 ? 0.5 : 1));
+    const { nav } = solveRecursiveWeightCosts({
+      actualWeights: new Frame(index, ['A'], weight.map((w) => [w])),
+      prices: new Frame(index, ['A'], price.map((p) => [p])),
+      grossReturns: index.map((_, i) => (i ? weight[i - 1]! * 0.01 : 0)),
+      initialCapital: 1,
+      rebalanceFlags: index.map(() => true),
+      costModel: new FixedBpsWeightCostModel(300),
+    });
+    const gross = index.reduce((g, _, i) => g * (1 + (i ? weight[i - 1]! * 0.01 : 0)), 1);
+    expect(nav.at(-1)! / gross).toBeLessThan(0.1);
+    expect(Math.min(...nav)).toBeGreaterThan(0);
+  });
+});
+
+describe('per-asset costs', () => {
+  it('charges each column its own bps and the default elsewhere', () => {
+    const index = ['t0', 't1'];
+    const { transactionCosts } = new FixedBpsWeightCostModel(10, 0, { A: 2 }).compute({
+      actualWeights: new Frame(index, ['A', 'B'], [[0.5, 0.5], [0.5, 0.5]]),
+      prices: new Frame(index, ['A', 'B'], [[100, 100], [100, 100]]),
+      nav: [1000, 1000],
+      rebalanceFlags: [true, true],
+    });
+    expect(transactionCosts.values[0]![0]).toBeCloseTo(500 * 0.0002);
+    expect(transactionCosts.values[0]![1]).toBeCloseTo(500 * 0.001);
+  });
+
+  it('slips each instrument by its own bps', () => {
+    const slip = new FixedBpsSlippage(5, { A: 1 });
+    const bar = { timestamp: 't', open: 100, high: 100, low: 100, close: 100, volume: 1 };
+    expect(slip.compute(100, 1, 'buy', bar, 'A')).toBeCloseTo(100.01);
+    expect(slip.compute(100, 1, 'sell', bar, 'B')).toBeCloseTo(99.95);
+  });
+});
+
+describe('perp funding', () => {
+  const H = 3_600_000;
+  const t0 = Date.parse('2026-01-01T00:00:00Z');
+  const hours = (n: number) => Array.from({ length: n }, (_, i) => new Date(t0 + i * H).toISOString());
+
+  it('books each payment in the bar whose hour it settles', () => {
+    const dates = hours(3);
+    const frame = fundingPerBar(dates, { A: [[t0 + H + 51, 0.001], [t0 + 2 * H - 3, 0.002], [t0, 0.5]] }, H);
+    expect(frame.values.map((r) => r[0])).toEqual([0.001, 0.002, 0]);
+  });
+
+  it('charges a long and credits a short on the prior bar weights and NAV', () => {
+    const index = ['t0', 't1'];
+    const { totalCost, transactionCosts } = new FundingCostModel(
+      new FixedBpsWeightCostModel(0),
+      new Frame(index, ['A', 'B'], [[0, 0], [0.001, 0.001]]),
+    ).compute({
+      actualWeights: new Frame(index, ['A', 'B'], [[1, -0.5], [1, -0.5]]),
+      prices: new Frame(index, ['A', 'B'], [[1, 1], [1, 1]]),
+      nav: [1000, 1100],
+      rebalanceFlags: [false, false],
+    });
+    expect(transactionCosts.values[1]![0]).toBeCloseTo(1);
+    expect(transactionCosts.values[1]![1]).toBeCloseTo(-0.5);
+    expect(totalCost).toEqual([0, 0.5]);
+  });
+
+  it('lets a funding credit raise NAV', () => {
+    const index = ['t0', 't1'];
+    const { nav } = solveRecursiveWeightCosts({
+      actualWeights: new Frame(index, ['A'], [[-1], [-1]]),
+      prices: new Frame(index, ['A'], [[1], [1]]),
+      grossReturns: [0, 0],
+      initialCapital: 1000,
+      rebalanceFlags: [false, false],
+      costModel: new FundingCostModel(new FixedBpsWeightCostModel(0), new Frame(index, ['A'], [[0], [0.01]])),
+    });
+    expect(nav[1]).toBeCloseTo(1010);
+  });
+
+  describe('as a strategy feature', () => {
+    const DAY = 86_400_000;
+    const day0 = Date.parse(`${START}T00:00:00Z`);
+    const historyFrom = day0 + 10 * DAY;
+    const fetchFunding = async (asset: string, from: number, to: number): Promise<FundingRate[]> => {
+      if (asset !== 'BTC-USD') return [];
+      const out: FundingRate[] = [];
+      for (let t = Math.max(from, historyFrom); t < to; t += H) out.push([t, 0.0001 * (1 + (t % 7))]);
+      return out;
+    };
+    const run = async (withFunding: boolean) => {
+      const base = REGISTRY.get('sma-crossover')!;
+      let strategy: { data: { getFeature(name: string): Frame } } | undefined;
+      const entry: StrategyEntry = { ...base, create: (config) => (strategy = base.create(config)) };
+      const assets = ['BTC-USD', 'ETH-USD'];
+      const out = await runStrategy({
+        strategy: base.id,
+        entry,
+        assets,
+        bars: barsFor(assets),
+        start: START,
+        end: '2030-01-01',
+        ...(withFunding && { fetchFunding }),
+      });
+      return { out, data: strategy!.data };
+    };
+
+    it('holds the payments in (t, t + bar] on row t, the numbers the backtest charges', async () => {
+      const { data } = await run(true);
+      const feature = data.getFeature('funding');
+      const dates = feature.index;
+      const rates = await fetchFunding('BTC-USD', day0, day0 + DAYS * DAY + 1);
+      const charged = fundingPerBar(dates, { 'BTC-USD': rates }, DAY);
+      const btc = feature.col('BTC-USD');
+      const i = dates.indexOf('2022-01-10');
+      const due = (k: number) =>
+        rates.filter(([t]) => t > Date.parse(`${dates[k]}T00:00:00Z`) && t <= Date.parse(`${dates[k]}T00:00:00Z`) + DAY).reduce((s, r) => s + r[1], 0);
+      expect(due(i)).toBeGreaterThan(0);
+      expect(btc[i]).toBeCloseTo(due(i), 12);
+      expect(btc[i + 1]).toBeCloseTo(due(i + 1), 12);
+      for (let k = i; k < dates.length; k++) expect(btc[k]).toBeCloseTo(charged.values[k]![0]!, 12);
+    });
+
+    it('reads NaN before an asset\'s first payment and for an asset with no funding', async () => {
+      const { data } = await run(true);
+      const feature = data.getFeature('funding');
+      const i = feature.index.indexOf('2022-01-10');
+      expect(feature.col('BTC-USD').slice(0, i).every(Number.isNaN)).toBe(true);
+      expect(Number.isNaN(feature.col('BTC-USD')[i])).toBe(false);
+      expect(feature.col('ETH-USD').every(Number.isNaN)).toBe(true);
+    });
+
+    it('is absent without fetchFunding', async () => {
+      const { data } = await run(false);
+      expect(() => data.getFeature('funding')).toThrow('Unknown feature funding');
+    });
+
+    it('keeps charging 0, not NaN, where the feature reads NaN', async () => {
+      const [unpaid, paid] = await Promise.all([run(false), run(true)]);
+      const i = paid.data.getFeature('funding').index.indexOf('2022-01-10');
+      expect(paid.out.result.nav.every(Number.isFinite)).toBe(true);
+      expect(paid.out.result.nav.slice(0, i + 1)).toEqual(unpaid.out.result.nav.slice(0, i + 1));
+    });
+  });
+
+  it.each(['sma-crossover', 'market-sma-cross'])('%s pays positive funding while long', async (id) => {
+    const run = (rate: number) =>
+      runStrategy({
+        strategy: id,
+        assets: ['BTC-USD'],
+        bars: { 'BTC-USD': syntheticBars(3) },
+        start: START,
+        end: '2030-01-01',
+        ...(rate && { fetchFunding: async (_a: string, from: number, to: number) => {
+          const out: FundingRate[] = [];
+          for (let t = from + H; t < to; t += H) out.push([t, rate]);
+          return out;
+        } }),
+      });
+    const [base, paid] = await Promise.all([run(0), run(0.0001)]);
+    const long = base.result.positions.values.some((r) => r[0]! > 0);
+    expect(long, 'took a long').toBe(true);
+    expect(paid.result.nav.at(-1)!).toBeLessThan(base.result.nav.at(-1)!);
+    expect(paid.result.warnings.some((w) => w.includes('funding'))).toBe(false);
   });
 });

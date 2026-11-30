@@ -57,37 +57,27 @@ const SUMMARY_COLS = [
   'miner_count',
 ] as const;
 
-const MINER_COLS = ['day', 'address', 't', 'tip_height', 'declared_24h', 'landed_24h', 'declared_7d', 'landed_7d'] as const;
-
 const window = (w: PearlWindow) => [w.pearlBlocks, w.tagged, w.matched, w.share];
 const ai = (a: AiShare) => [a.totalAi, a.declaredAi, a.share];
 
-export function nockRows(m: MergeMining, t: number): { day: string; summary: unknown[]; miners: unknown[][] } {
+export function nockSummary(m: MergeMining, t: number): unknown[] {
   const day = new Date(t).toISOString().slice(0, 10);
-  return {
+  return [
     day,
-    summary: [
-      day,
-      t,
-      m.tipHeight,
-      ...window(m.pearlWindows.h24),
-      ...window(m.pearlWindows.d7),
-      ...ai(m.declared),
-      ...ai(m.window2016),
-      m.pearl.taggedBlocks,
-      m.pearl.matchedPairs,
-      m.miners.length,
-    ],
-    miners: m.miners.map((x) => [day, x.address, t, m.tipHeight, x.declared24h, x.landed24h, x.declared7d, x.landed7d]),
-  };
+    t,
+    m.tipHeight,
+    ...window(m.pearlWindows.h24),
+    ...window(m.pearlWindows.d7),
+    ...ai(m.declared),
+    ...ai(m.window2016),
+    m.pearl.taggedBlocks,
+    m.pearl.matchedPairs,
+    m.miners.length,
+  ];
 }
 
 export async function saveNock(sql: Sql, m: MergeMining, t: number): Promise<number> {
-  const { day, summary, miners } = nockRows(m, t);
-  await insertRows(sql, 'nock_merge_mining', SUMMARY_COLS, [summary], upsert(['day'], SUMMARY_COLS));
-  // A same-day rerun replaces the miner list, so a miner that dropped out doesn't linger.
-  await sql.run('DELETE FROM nock_merge_miners WHERE day = ?', [day]);
-  return 1 + (await insertRows(sql, 'nock_merge_miners', MINER_COLS, miners));
+  return insertRows(sql, 'nock_merge_mining', SUMMARY_COLS, [nockSummary(m, t)], upsert(['day'], SUMMARY_COLS));
 }
 
 export const nockMergeMining: Job = async (sql, now) => {

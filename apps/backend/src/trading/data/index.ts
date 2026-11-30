@@ -1,20 +1,22 @@
 import type { BarRequest, FetchBars } from '../engine/run';
-import { toMs } from '../strategies/engine/metrics/series';
+import { toMs } from '../engine/metrics/series';
 import { fetchBinance } from './binance';
 import { type RangeFetcher, withMonthCache } from './cache';
 import { fetchCoinbase } from './coinbase';
 import { fetchCoinmetrics } from './coinmetrics';
 import { fetchCoingecko } from './coingecko';
+import { fetchHyperliquid } from './hyperliquid';
 import { intervalMs, type Row, toBar } from './interval';
 
-export type Source = 'binance' | 'coinbase' | 'coingecko' | 'coinmetrics';
-export const SOURCES: readonly Source[] = ['binance', 'coinbase', 'coingecko', 'coinmetrics'];
+export type Source = 'binance' | 'coinbase' | 'coingecko' | 'coinmetrics' | 'hyperliquid';
+export const SOURCES: readonly Source[] = ['binance', 'coinbase', 'coingecko', 'coinmetrics', 'hyperliquid'];
 
 const FETCHERS: Record<Source, RangeFetcher> = {
   binance: fetchBinance,
   coinbase: fetchCoinbase,
   coingecko: fetchCoingecko,
   coinmetrics: fetchCoinmetrics,
+  hyperliquid: fetchHyperliquid,
 };
 
 export interface FetchNote {

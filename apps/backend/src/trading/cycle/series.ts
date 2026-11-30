@@ -1,7 +1,7 @@
 import { coinmetricsDaily } from '../data/coinmetrics';
 import { getJson } from '../data/interval';
 import { getStore, type KvStore } from '../store';
-import type { SeriesPoint } from '../strategies/engine/index';
+import type { SeriesPoint } from '../engine/data';
 
 export type SeriesName = 'mvrv' | 'fear_greed' | 'm2' | 'miner_revenue';
 

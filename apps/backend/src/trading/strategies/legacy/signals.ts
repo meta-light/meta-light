@@ -1,4 +1,23 @@
-import { ema, rsi, sma } from '../engine/data';
+import { LEGACY, type Mode, type Params, PARAMS, SIGNALS } from '../../config';
+import { ema, rsi, sma } from '../../engine/data';
+import type { StrategyConfig } from '../../core/types';
+
+export function legacyConfig(strategyName: string): StrategyConfig {
+  return {
+    strategyName,
+    strategyType: 'Long / Cash',
+    initialCapital: 100_000,
+    instruments: ['BTC-USD', 'ETH-USD', 'SOL-USD'],
+    backtestPeriod: { start: '2020-01-01', end: '2026-01-01' },
+    benchmarkSymbol: 'BTC-USD',
+    benchmarkName: 'Bitcoin USD',
+    source: 'yfinance',
+    executionMode: 'weights',
+    maxPositionSize: 0.5,
+    rebalancePolicy: { frequency: 'D' },
+    indicators: [],
+  };
+}
 
 export interface LegacyScore {
   score: number[];
@@ -24,35 +43,9 @@ export type LegacySignalName =
   | 'Mean_Reversion'
   | 'Liquidity_Based';
 
-export const LEGACY_SIGNALS: Record<LegacySignalName, LegacySignalSpec> = {
-  SMA_Crossover: { name: 'SMA_Crossover', threshold: 0.5, weight: 1.0 },
-  EMA_Crossover: { name: 'EMA_Crossover', threshold: 0.5, weight: 1.1 },
-  RSI_Oversold_Overbought: {
-    name: 'RSI_Oversold_Overbought',
-    threshold: 0.55,
-    weight: 1.2,
-  },
-  MACD_Signal: { name: 'MACD_Signal', threshold: 0.5, weight: 1.2 },
-  Bollinger_Bands: { name: 'Bollinger_Bands', threshold: 0.55, weight: 1.0 },
-  Stochastic_Oscillator: {
-    name: 'Stochastic_Oscillator',
-    threshold: 0.6,
-    weight: 0.9,
-  },
-  ADX_Trend: { name: 'ADX_Trend', threshold: 0.55, weight: 1.1 },
-  Combined_Momentum: {
-    name: 'Combined_Momentum',
-    threshold: 0.55,
-    weight: 1.2,
-  },
-  Pattern_Recognition: {
-    name: 'Pattern_Recognition',
-    threshold: 0.5,
-    weight: 0.8,
-  },
-  Mean_Reversion: { name: 'Mean_Reversion', threshold: 0.45, weight: 0.9 },
-  Liquidity_Based: { name: 'Liquidity_Based', threshold: 0.5, weight: 1.4 },
-};
+export const LEGACY_SIGNALS = Object.fromEntries(
+  Object.entries(LEGACY).map(([name, spec]) => [name, { name, ...spec }]),
+) as Record<LegacySignalName, LegacySignalSpec>;
 
 const clamp = (v: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, v));
@@ -102,30 +95,40 @@ function crossoverScore(
   return out;
 }
 
-export function smaCrossoverScore(close: readonly number[]): LegacyScore {
+export function smaCrossoverScore(
+  close: readonly number[],
+  p: typeof SIGNALS.sma = SIGNALS.sma,
+): LegacyScore {
   return afterLeadingNaN([close], (c) =>
-    crossoverScore(c, sma(c, 20), sma(c, 50)),
+    crossoverScore(c, sma(c, p.fast), sma(c, p.slow)),
   );
 }
 
-export function emaCrossoverScore(close: readonly number[]): LegacyScore {
+export function emaCrossoverScore(
+  close: readonly number[],
+  p: typeof SIGNALS.ema = SIGNALS.ema,
+): LegacyScore {
   return afterLeadingNaN([close], (c) =>
-    crossoverScore(c, ema(c, 12), ema(c, 26)),
+    crossoverScore(c, ema(c, p.fast), ema(c, p.slow)),
   );
 }
 
-export function meanReversionScore(close: readonly number[]): LegacyScore {
+export function meanReversionScore(
+  close: readonly number[],
+  opts: typeof SIGNALS.meanReversion = SIGNALS.meanReversion,
+): LegacyScore {
+  const { period, band } = opts;
   return afterLeadingNaN([close], (c) => {
-    const mid = sma(c, 20);
+    const mid = sma(c, period);
     const out = emptyScore(c.length);
     c.forEach((p, t) => {
       const m = mid[t]!;
       if (Number.isNaN(m)) return;
       const dev = (p - m) / m;
-      if (dev < -0.05) {
+      if (dev < -band) {
         out.score[t] = clamp(Math.abs(dev) * 10, 0, 1);
         out.strength[t] = Math.min(Math.abs(dev) * 10, 1);
-      } else if (dev > 0.05) {
+      } else if (dev > band) {
         out.score[t] = clamp(-dev * 10, -1, 0);
         out.strength[t] = Math.min(dev * 10, 1);
       } else {
@@ -137,9 +140,13 @@ export function meanReversionScore(close: readonly number[]): LegacyScore {
   });
 }
 
-export function rsiScore(close: readonly number[]): LegacyScore {
+export function rsiScore(
+  close: readonly number[],
+  p: typeof SIGNALS.rsi = SIGNALS.rsi,
+): LegacyScore {
+  const { oversold: lo, overbought: hi } = p;
   return afterLeadingNaN([close], (c) => {
-    const r = rsi(c, 14);
+    const r = rsi(c, p.period);
     const out = emptyScore(c.length);
     r.forEach((v, t) => {
       if (Number.isNaN(v) || v === 0) {
@@ -149,12 +156,12 @@ export function rsiScore(close: readonly number[]): LegacyScore {
         }
         return;
       }
-      if (v < 30) {
-        out.score[t] = clamp((30 - v) / 30, 0, 1);
-        out.strength[t] = (30 - v) / 30;
-      } else if (v > 70) {
-        out.score[t] = clamp(-(v - 70) / 30, -1, 0);
-        out.strength[t] = (v - 70) / 30;
+      if (v < lo) {
+        out.score[t] = clamp((lo - v) / lo, 0, 1);
+        out.strength[t] = (lo - v) / lo;
+      } else if (v > hi) {
+        out.score[t] = clamp(-(v - hi) / (100 - hi), -1, 0);
+        out.strength[t] = (v - hi) / (100 - hi);
       } else {
         const n = (v - 50) / 50;
         out.score[t] = clamp(n, -0.3, 0.3);
@@ -169,9 +176,10 @@ export function stochasticScore(
   close: readonly number[],
   high: readonly number[] = close,
   low: readonly number[] = close,
+  p: typeof SIGNALS.stochastic = SIGNALS.stochastic,
 ): LegacyScore {
+  const { period, oversold: lo, overbought: hi } = p;
   return afterLeadingNaN([close, high, low], (c, h, l) => {
-    const period = 14;
     const rawK = nanArray(c.length);
     for (let t = period - 1; t < c.length; t++) {
       let hi = -Infinity;
@@ -182,19 +190,19 @@ export function stochasticScore(
       }
       rawK[t] = hi === lo ? 50 : (100 * (c[t]! - lo)) / (hi - lo);
     }
-    const kLine = sma(rawK, 3);
-    const dLine = sma(kLine, 3);
+    const kLine = sma(rawK, p.kSmooth);
+    const dLine = sma(kLine, p.dSmooth);
     const out = emptyScore(c.length);
     c.forEach((_, t) => {
       const k = kLine[t]!;
       const d = dLine[t]!;
       if (Number.isNaN(k) || Number.isNaN(d)) return;
-      if (k < 20 && d < 20 && k > d) {
-        out.score[t] = clamp((20 - k) / 20, 0, 1);
-        out.strength[t] = (20 - k) / 20;
-      } else if (k > 80 && d > 80 && k < d) {
-        out.score[t] = clamp(-(k - 80) / 20, -1, 0);
-        out.strength[t] = (k - 80) / 20;
+      if (k < lo && d < lo && k > d) {
+        out.score[t] = clamp((lo - k) / lo, 0, 1);
+        out.strength[t] = (lo - k) / lo;
+      } else if (k > hi && d > hi && k < d) {
+        out.score[t] = clamp(-(k - hi) / (100 - hi), -1, 0);
+        out.strength[t] = (k - hi) / (100 - hi);
       } else {
         const avg = ((k - 50) / 50 + (d - 50) / 50) / 2;
         out.score[t] = clamp(avg, -0.3, 0.3);
@@ -205,17 +213,21 @@ export function stochasticScore(
   });
 }
 
-export function macdScore(close: readonly number[]): LegacyScore {
+export function macdScore(
+  close: readonly number[],
+  p: typeof SIGNALS.macd = SIGNALS.macd,
+): LegacyScore {
+  const { signal: n } = p;
   return afterLeadingNaN([close], (c) => {
-    const fast = ema(c, 12);
-    const slow = ema(c, 26);
+    const fast = ema(c, p.fast);
+    const slow = ema(c, p.slow);
     const line = c.map((_, t) => fast[t]! - slow[t]!);
-    const k = 2 / (9 + 1);
+    const k = 2 / (n + 1);
     const out = emptyScore(c.length);
-    for (let t = 26 + 9 - 1; t < c.length; t++) {
+    for (let t = Math.max(p.fast, p.slow) + n - 1; t < c.length; t++) {
       let seed = 0;
-      for (let j = t - 9; j < t; j++) seed += line[j]!;
-      seed /= 9;
+      for (let j = t - n; j < t; j++) seed += line[j]!;
+      seed /= n;
       const m = line[t]!;
       const signal = m * k + seed * (1 - k);
       const hist = m - signal;
@@ -237,16 +249,19 @@ export function macdScore(close: readonly number[]): LegacyScore {
   });
 }
 
-export function bollingerScore(close: readonly number[]): LegacyScore {
+export function bollingerScore(
+  close: readonly number[],
+  p: typeof SIGNALS.bollinger = SIGNALS.bollinger,
+): LegacyScore {
+  const { period, nStd } = p;
   return afterLeadingNaN([close], (c) => {
-    const period = 20;
     const out = emptyScore(c.length);
     for (let t = period - 1; t < c.length; t++) {
       const win = c.slice(t - period + 1, t + 1);
       const mid = win.reduce((s, v) => s + v, 0) / period;
       const sd = Math.sqrt(win.reduce((s, v) => s + (v - mid) ** 2, 0) / period);
-      const upper = mid + 2 * sd;
-      const lower = mid - 2 * sd;
+      const upper = mid + nStd * sd;
+      const lower = mid - nStd * sd;
       const p = c[t]!;
       const pb = (p - lower) / (upper - lower);
       if (p < lower && pb < 0) {
@@ -269,9 +284,10 @@ export function adxScore(
   close: readonly number[],
   high: readonly number[] = close,
   low: readonly number[] = close,
+  p: typeof SIGNALS.adx = SIGNALS.adx,
 ): LegacyScore {
+  const { period } = p;
   return afterLeadingNaN([close, high, low], (c, h, l) => {
-    const period = 14;
     const n = c.length;
     const out = emptyScore(n);
     if (n < 2 * period) return out;
@@ -313,7 +329,7 @@ export function adxScore(
 
       const trendStrength = Math.min(adx / 50, 1);
       const diff = diPlus - diMinus;
-      if (adx > 25) {
+      if (adx > p.trendLevel) {
         if (diPlus > diMinus) {
           out.score[t] = clamp(trendStrength * (diff / 100), 0, 1);
           out.strength[t] = trendStrength;
@@ -379,18 +395,22 @@ export function patternScore(close: readonly number[]): LegacyScore {
   });
 }
 
-export function liquidityScore(close: readonly number[]): LegacyScore {
+export function liquidityScore(
+  close: readonly number[],
+  p: typeof SIGNALS.liquidity = SIGNALS.liquidity,
+): LegacyScore {
+  const { window: w } = p;
   return afterLeadingNaN([close], (c) => {
     const out = emptyScore(c.length);
-    for (let t = 9; t < c.length; t++) {
+    for (let t = w; t < c.length; t++) {
       let total = 0;
-      for (let k = t - 8; k <= t; k++) total += Math.abs((c[k]! - c[k - 1]!) / c[k - 1]!);
-      const vol = total / 9;
+      for (let k = t - w + 1; k <= t; k++) total += Math.abs((c[k]! - c[k - 1]!) / c[k - 1]!);
+      const vol = total / w;
       const liq = clamp(100 - vol * 1000, 0, 100);
-      if (liq < 30) {
+      if (liq < p.low) {
         out.score[t] = -0.6;
         out.strength[t] = 0.6;
-      } else if (liq > 70) {
+      } else if (liq > p.high) {
         out.score[t] = 0.5;
         out.strength[t] = 0.5;
       } else {
@@ -404,15 +424,19 @@ export function liquidityScore(close: readonly number[]): LegacyScore {
 
 const orZero = (v: number): number => (Number.isNaN(v) ? 0 : v);
 
+export type CombinedMomentumParams = Omit<Params<'combined-momentum'>, 'mode' | 'threshold'>;
+
 export function combinedMomentumScore(
   close: readonly number[],
   high: readonly number[] = close,
   low: readonly number[] = close,
+  opts: CombinedMomentumParams = PARAMS['combined-momentum'],
 ): LegacyScore {
+  const { cut, minAgree } = opts;
   const parts = [
-    rsiScore(close),
-    macdScore(close),
-    stochasticScore(close, high, low),
+    rsiScore(close, opts.rsi),
+    macdScore(close, opts.macd),
+    stochasticScore(close, high, low, opts.stochastic),
   ];
   const out = emptyScore(close.length);
   close.forEach((p, t) => {
@@ -423,12 +447,12 @@ export function combinedMomentumScore(
     }));
     const avg = (xs: typeof sigs, key: 'score' | 'strength') =>
       xs.reduce((s, x) => s + x[key], 0) / xs.length;
-    const buys = sigs.filter((s) => s.score > 0.1);
-    const sells = sigs.filter((s) => s.score < -0.1);
-    if (buys.length >= 2) {
+    const buys = sigs.filter((s) => s.score > cut);
+    const sells = sigs.filter((s) => s.score < -cut);
+    if (buys.length >= minAgree) {
       out.score[t] = clamp(avg(buys, 'score'), 0, 1);
       out.strength[t] = avg(buys, 'strength');
-    } else if (sells.length >= 2) {
+    } else if (sells.length >= minAgree) {
       out.score[t] = clamp(avg(sells, 'score'), -1, 0);
       out.strength[t] = avg(sells, 'strength');
     } else {
@@ -444,6 +468,8 @@ type Regime = 'trending' | 'sideways' | 'volatile';
 function marketCondition(
   c: readonly number[],
   t: number,
+  volatileAbove: number,
+  trendAbove: number,
 ): { type: Regime; volatility: number } {
   if (t < 19) return { type: 'sideways', volatility: 0.5 };
   let sq = 0;
@@ -454,8 +480,8 @@ function marketCondition(
   for (let k = t - 9; k <= t; k++) recent += c[k]!;
   for (let k = t - 19; k <= t - 10; k++) older += c[k]!;
   const trend = (recent / 10 - older / 10) / (older / 10);
-  if (volatility > 0.05) return { type: 'volatile', volatility };
-  if (Math.abs(trend) > 0.02) return { type: 'trending', volatility };
+  if (volatility > volatileAbove) return { type: 'volatile', volatility };
+  if (Math.abs(trend) > trendAbove) return { type: 'trending', volatility };
   return { type: 'sideways', volatility };
 }
 
@@ -493,30 +519,36 @@ export interface ConfluenceScore extends LegacyScore {
   aligned: boolean[];
 }
 
-const VOLATILITY_PENALTY = 0.5;
-const LIQUIDITY_BONUS = 0.1;
-const ALIGNMENT_BONUS = 0.1;
-const MIN_CONFLUENCE = 2;
-const DEFAULT_LIQUIDITY = 0.5;
+export type ConfluenceParams = Omit<Params<'signal-confluence'>, 'mode' | 'entry' | 'exit' | 'minStrength' | 'minConfidence'>;
 
 export function confluenceScore(
   close: readonly number[],
   high: readonly number[] = close,
   low: readonly number[] = close,
+  p: ConfluenceParams = PARAMS['signal-confluence'],
 ): ConfluenceScore {
-  const parts: [LegacySignalSpec, LegacyScore][] = [
-    [LEGACY_SIGNALS.SMA_Crossover, smaCrossoverScore(close)],
-    [LEGACY_SIGNALS.EMA_Crossover, emaCrossoverScore(close)],
-    [LEGACY_SIGNALS.RSI_Oversold_Overbought, rsiScore(close)],
-    [LEGACY_SIGNALS.MACD_Signal, macdScore(close)],
-    [LEGACY_SIGNALS.Bollinger_Bands, bollingerScore(close)],
-    [LEGACY_SIGNALS.Stochastic_Oscillator, stochasticScore(close, high, low)],
-    [LEGACY_SIGNALS.ADX_Trend, adxScore(close, high, low)],
-    [LEGACY_SIGNALS.Combined_Momentum, combinedMomentumScore(close, high, low)],
-    [LEGACY_SIGNALS.Pattern_Recognition, patternScore(close)],
-    [LEGACY_SIGNALS.Mean_Reversion, meanReversionScore(close)],
-    [LEGACY_SIGNALS.Liquidity_Based, liquidityScore(close)],
-  ];
+  const sig = p.signals;
+  const scores: Record<LegacySignalName, LegacyScore> = {
+    SMA_Crossover: smaCrossoverScore(close, sig.sma),
+    EMA_Crossover: emaCrossoverScore(close, sig.ema),
+    RSI_Oversold_Overbought: rsiScore(close, sig.rsi),
+    MACD_Signal: macdScore(close, sig.macd),
+    Bollinger_Bands: bollingerScore(close, sig.bollinger),
+    Stochastic_Oscillator: stochasticScore(close, high, low, sig.stochastic),
+    ADX_Trend: adxScore(close, high, low, sig.adx),
+    Combined_Momentum: combinedMomentumScore(close, high, low, {
+      ...sig.combinedMomentum,
+      rsi: sig.rsi,
+      macd: sig.macd,
+      stochastic: sig.stochastic,
+    }),
+    Pattern_Recognition: patternScore(close),
+    Mean_Reversion: meanReversionScore(close, sig.meanReversion),
+    Liquidity_Based: liquidityScore(close, sig.liquidity),
+  };
+  const parts = (Object.keys(scores) as LegacySignalName[]).map(
+    (name): [LegacySignalSpec, LegacyScore] => [{ name, ...p.legacy[name] }, scores[name]],
+  );
   const n = close.length;
   const out: ConfluenceScore = {
     ...emptyScore(n),
@@ -529,9 +561,9 @@ export function confluenceScore(
 
   for (let t = first; t < n; t++) {
     if (Number.isNaN(close[t]!)) continue;
-    const market = marketCondition(c, t - first);
-    const volPenalty = market.volatility * VOLATILITY_PENALTY;
-    const liqBonus = (DEFAULT_LIQUIDITY * LIQUIDITY_BONUS) / 100;
+    const market = marketCondition(c, t - first, p.volatileAbove, p.trendAbove);
+    const volPenalty = market.volatility * p.volatilityPenalty;
+    const liqBonus = (p.defaultLiquidity * p.liquidityBonus) / 100;
     const rows = parts.map(([spec, s]) => {
       const score = orZero(s.score[t]!);
       const strength = orZero(s.strength[t]!);
@@ -539,7 +571,7 @@ export function confluenceScore(
       const weight = Math.max(
         0,
         spec.weight * regimeWeight(market.type, spec.name) +
-          (aligned ? ALIGNMENT_BONUS : 0) +
+          (aligned ? p.alignmentBonus : 0) +
           clamp(strength, 0, 1) * 0.1,
       );
       const riskAdjusted = clamp(score * weight - volPenalty + liqBonus, -1, 1);
@@ -565,7 +597,7 @@ export function confluenceScore(
     let score = clamp(0.6 * med + 0.4 * mean, -1, 1);
     const confidence = met / total;
     let strength = clamp(Math.abs(score) * (0.5 + 0.5 * confidence), 0, 1);
-    if (met < MIN_CONFLUENCE) {
+    if (met < p.minConfluence) {
       score *= 0.4;
       strength *= 0.6;
     }
@@ -586,4 +618,19 @@ export function longFlat(s: LegacyScore, threshold: number): number[] {
     else if (holding && score < 0 && strength >= threshold) holding = false;
     return holding ? 1 : 0;
   });
+}
+
+export function longShort(s: LegacyScore, threshold: number): number[] {
+  let side = 0;
+  return s.score.map((score, t) => {
+    const strength = s.strength[t]!;
+    if (Number.isNaN(score) || Number.isNaN(strength)) side = 0;
+    else if (strength >= threshold && score > 0) side = 1;
+    else if (strength >= threshold && score < 0) side = -1;
+    return side;
+  });
+}
+
+export function positions(s: LegacyScore, threshold: number, mode: Mode): number[] {
+  return mode === 'long-short' ? longShort(s, threshold) : longFlat(s, threshold);
 }

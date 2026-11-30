@@ -1,10 +1,7 @@
-import {
-  equalWeightActive,
-  type Frame,
-  isNum,
-  type StrategyConfig,
-  WeightsStrategy,
-} from '../core/index';
+import { equalWeightSigned, type Frame, isNum } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'MACDTrend',
@@ -22,27 +19,24 @@ export const config: StrategyConfig = {
 };
 
 export class MACDTrend extends WeightsStrategy {
-  static readonly FAST = 12;
-  static readonly SLOW = 26;
-  static readonly SIGNAL = 9;
-
   constructor(cfg: StrategyConfig = config) {
     super(cfg);
   }
 
   computeSignals(): Frame {
-    const { FAST, SLOW, SIGNAL } = MACDTrend;
+    const p = paramsFor('macd-trend', this.config);
+    const below = p.mode === 'long-short' ? -1 : 0;
     const close = this.data.getFeature('adj_close');
-    const emaFast = close.ewmMean(FAST, false);
-    const emaSlow = close.ewmMean(SLOW, false);
+    const emaFast = close.ewmMean(p.fast, false);
+    const emaSlow = close.ewmMean(p.slow, false);
     const macd = emaFast.zip(emaSlow, (f, s) => f - s);
-    const signalLine = macd.ewmMean(SIGNAL, false);
+    const signalLine = macd.ewmMean(p.signal, false);
     return macd.zip(signalLine, (m, s, i, j) =>
-      isNum(close.values[i]![j]!) && m > s ? 1 : 0,
+      !isNum(close.values[i]![j]!) ? 0 : m > s ? 1 : m < s ? below : 0,
     );
   }
 
   computeWeights(): Frame {
-    return equalWeightActive(this.signals, 0.25);
+    return equalWeightSigned(this.signals, paramsFor('macd-trend', this.config).cap);
   }
 }

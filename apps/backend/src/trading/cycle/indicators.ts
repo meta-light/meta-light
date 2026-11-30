@@ -1,4 +1,4 @@
-import { sma } from '../strategies/engine/data';
+import { sma } from '../engine/data';
 
 /** Bars since the running maximum was set; NaN until the first finite price. */
 export function daysSinceHigh(prices: readonly number[]): number[] {
