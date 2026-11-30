@@ -1,10 +1,8 @@
-import {
-  type Bar,
-  isNum,
-  OrdersStrategy,
-  round2,
-  type StrategyConfig,
-} from '../core/index';
+import { type Bar, type StrategyConfig } from '../../core/types';
+import { isNum } from '../../core/frame';
+import { OrdersStrategy } from '../../core/strategy';
+import { round2 } from '../../core/indicators';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'IntradayStopBreakout30m',
@@ -24,9 +22,6 @@ export const config: StrategyConfig = {
 };
 
 export class IntradayStopBreakout30m extends OrdersStrategy {
-  static readonly LOOKBACK = 12;
-  static readonly HOLD_BARS = 8;
-
   private barCount: Record<string, number> = {};
   private entryBar: Record<string, number> = {};
 
@@ -40,12 +35,12 @@ export class IntradayStopBreakout30m extends OrdersStrategy {
     positions: Record<string, number>,
     nav: number,
   ): void {
-    const { LOOKBACK, HOLD_BARS } = IntradayStopBreakout30m;
+    const p = paramsFor('intraday-30m-stop-breakout', this.config);
     if (Number.isNaN(nav) || nav <= 0) return;
 
     const high = this.data.getFeature('high');
     const posIdx = high.rowIndex(date);
-    if (posIdx < 0 || posIdx < LOOKBACK) return;
+    if (posIdx < 0 || posIdx < p.lookback) return;
 
     for (const inst of this.instruments) {
       this.barCount[inst] = (this.barCount[inst] ?? 0) + 1;
@@ -56,7 +51,7 @@ export class IntradayStopBreakout30m extends OrdersStrategy {
 
       if (pos > 0) {
         const held = this.barCount[inst]! - (this.entryBar[inst] ?? 0);
-        if (held >= HOLD_BARS) {
+        if (held >= p.hold) {
           this.cancelAll(inst);
           this.submit({
             instrument: inst,
@@ -71,20 +66,20 @@ export class IntradayStopBreakout30m extends OrdersStrategy {
 
       const window = high
         .col(inst)
-        .slice(posIdx - LOOKBACK, posIdx)
+        .slice(posIdx - p.lookback, posIdx)
         .filter(isNum);
       const priorHigh = window.length ? Math.max(...window) : NaN;
       if (Number.isNaN(priorHigh) || priorHigh <= 0) continue;
 
-      const shares = this.unitsFor(inst, nav * 0.2, close);
+      const shares = this.unitsFor(inst, nav * p.size, close);
       if (shares > 0) {
         this.submit({
           instrument: inst,
           side: 'buy',
           quantity: shares,
           orderType: 'stop',
-          stopPrice: round2(priorHigh * 1.001),
-          expiresAfterBars: 3,
+          stopPrice: round2(priorHigh * p.stopAt),
+          expiresAfterBars: p.expires,
         });
         this.entryBar[inst] = this.barCount[inst]!;
       }

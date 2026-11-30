@@ -1,4 +1,7 @@
-import { type Bar, OrdersStrategy, type StrategyConfig, topN } from '../core/index';
+import { type Bar, type StrategyConfig } from '../../core/types';
+import { OrdersStrategy } from '../../core/strategy';
+import { topN } from '../../core/frame';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'MonthlyRotationOrders',
@@ -17,9 +20,6 @@ export const config: StrategyConfig = {
 };
 
 export class MonthlyRotationOrders extends OrdersStrategy {
-  static readonly LOOKBACK = 126;
-  static readonly TOP_N = 3;
-
   private lastMonth: string | null = null;
 
   constructor(cfg: StrategyConfig = config) {
@@ -32,7 +32,7 @@ export class MonthlyRotationOrders extends OrdersStrategy {
     positions: Record<string, number>,
     nav: number,
   ): void {
-    const { LOOKBACK, TOP_N } = MonthlyRotationOrders;
+    const { lookback, topN: n } = paramsFor('monthly-rotation-orders', this.config);
 
     const monthKey = date.slice(0, 7);
     if (monthKey === this.lastMonth) return;
@@ -40,12 +40,12 @@ export class MonthlyRotationOrders extends OrdersStrategy {
 
     const close = this.data.getFeature('adj_close');
     const posIdx = close.rowIndex(date);
-    if (posIdx < 0 || posIdx < LOOKBACK) return;
+    if (posIdx < 0 || posIdx < lookback) return;
 
     const now = close.row(posIdx);
-    const then = close.row(posIdx - LOOKBACK);
+    const then = close.row(posIdx - lookback);
     const momentum = now.map((v, j) => v / then[j]! - 1);
-    const target = topN(momentum, close.columns, TOP_N);
+    const target = topN(momentum, close.columns, n);
 
     for (const inst of this.instruments) {
       const pos = positions[inst] ?? 0;

@@ -1,8 +1,11 @@
-import { type Frame, type StrategyConfig, WeightsStrategy } from '../core/index';
+import { type Frame } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
 import { holdUntil } from '../../cycle/indicators';
+import { PARAMS, paramsFor } from '../../config';
+import { sma } from '../../engine/data';
 
-// Daily stand-ins for the 200/300/350-week SMAs.
-const [W200, W300, W350] = [1400, 2100, 2450];
+const { w200: W200, w300: W300, w350: W350 } = PARAMS['wma-accumulation'];
 
 export const config: StrategyConfig = {
   strategyName: 'WMAAccumulation',
@@ -29,16 +32,22 @@ export class WMAAccumulation extends WeightsStrategy {
   }
 
   computeSignals(): Frame {
+    const k = paramsFor('wma-accumulation', this.config);
     const close = this.data.getFeature('adj_close');
-    const [w200, w300, w350] = [W200, W300, W350].map((p) => this.data.getFeature(`SMA_${p}_close`));
-    return close.mapCols((px, c) => {
-      const a = w200!.col(c);
-      const b = w300!.col(c);
-      const d = w350!.col(c);
+    return close.mapCols((px) => {
+      const a = sma(px, k.w200);
+      const b = sma(px, k.w300);
+      const d = sma(px, k.w350);
       const entry = px.map((p, i) =>
-        p < d[i]! ? 1 : p < b[i]! || p < 0.8 * a[i]! ? 0.75 : p < a[i]! ? 0.5 : 0,
+        p < d[i]!
+          ? k.below350
+          : p < b[i]! || p < k.deepDiscount * a[i]!
+            ? k.below300
+            : p < a[i]!
+              ? k.below200
+              : 0,
       );
-      return holdUntil(entry, px.map((p, i) => p >= 2 * a[i]!));
+      return holdUntil(entry, px.map((p, i) => p >= k.exitMultiple * a[i]!));
     });
   }
 

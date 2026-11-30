@@ -1,4 +1,7 @@
-import { Frame, type StrategyConfig, WeightsStrategy } from '../core/index';
+import { Frame } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'MonthlyInverseVol',
@@ -16,29 +19,27 @@ export const config: StrategyConfig = {
 };
 
 export class MonthlyInverseVol extends WeightsStrategy {
-  static readonly LOOKBACK = 63;
-
   constructor(cfg: StrategyConfig = config) {
     super(cfg);
   }
 
   computeSignals(): Frame {
     const close = this.data.getFeature('adj_close');
-    return Frame.full(close.index, close.columns, 0).map((_, i) =>
-      i >= MonthlyInverseVol.LOOKBACK ? 1 : 0,
-    );
+    const { lookback } = paramsFor('monthly-inverse-vol', this.config);
+    return Frame.full(close.index, close.columns, 0).map((_, i) => (i >= lookback ? 1 : 0));
   }
 
   computeWeights(): Frame {
+    const p = paramsFor('monthly-inverse-vol', this.config);
     const close = this.data.getFeature('adj_close');
     const realizedVol = close
       .pctChange()
-      .rollingStd(MonthlyInverseVol.LOOKBACK)
+      .rollingStd(p.lookback)
       .map((v) => v * Math.sqrt(252));
     const inverseVol = realizedVol.map((v) => (v === 0 ? NaN : 1 / v));
     return inverseVol
       .divRows(inverseVol.rowSum())
       .fillNaN(0)
-      .clip(-Infinity, 0.35);
+      .clip(-Infinity, p.cap);
   }
 }

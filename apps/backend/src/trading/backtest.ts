@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createFetchBars, type FetchNote, type Source, SOURCES } from './data/index';
+import { createFetchBars, type FetchNote, type Source, SOURCES } from './data';
+import { fetchHyperliquidFunding, hyperliquidDailyBars, hyperliquidSlippageBps } from './data/hyperliquid';
+import { DEFAULT_UNIVERSE, type Membership, rankUniverse, type UniverseRule, universeAssets } from './engine/universe';
 import { DEFAULT_CACHE_DIR } from './data/cache';
 import {
   blendNav,
@@ -14,9 +16,12 @@ import {
 } from './combine';
 import { REGISTRY, type StrategyEntry } from './engine/registry';
 import { type FetchBars, periodsPerYear, type RunOptions, runStrategy } from './engine/run';
-import type { BacktestResult, DataBar } from './strategies/engine/index';
-import { defaultRiskModel, MaRegimeGate, RiskModelChain } from './strategies/engine/risk/index';
-import { toMs } from './strategies/engine/metrics/series';
+import type { BacktestResult } from './engine/backtester';
+import type { DataBar } from './engine/data';
+import { defaultRiskModel } from './engine/risk/factory';
+import { MaRegimeGate } from './engine/risk/ma-regime';
+import { RiskModelChain } from './engine/risk/base';
+import { toMs } from './engine/metrics/series';
 
 export const UNIVERSE = ['BTC-USD', 'ETH-USD', 'SOL-USD'];
 
@@ -25,9 +30,42 @@ export const CRYPTO_COSTS: NonNullable<RunOptions['costs']> = {
   slippage: { type: 'fixed_bps', bps: 5 },
 };
 
+/** Hyperliquid perps, tier 0 (under $5M of 14-day volume): taker 4.5 bps, maker 1.5 bps. Fills here are market orders. */
+export const HYPERLIQUID_TAKER_BPS = 4.5;
+export const HYPERLIQUID_MAKER_BPS = 1.5;
+
+const slippageMemo = new Map<string, Promise<number | null>>();
+
+export async function hyperliquidCosts(assets: string[], notional: number): Promise<{ costs: NonNullable<RunOptions['costs']>; warnings: string[] }> {
+  const perAsset: Record<string, number> = {};
+  const warnings: string[] = [];
+  for (const a of assets) {
+    const key = `${a}|${notional}`;
+    if (!slippageMemo.has(key)) slippageMemo.set(key, hyperliquidSlippageBps(a, notional).catch(() => null));
+    const bps = await slippageMemo.get(key)!;
+    if (bps === null) warnings.push(`No usable Hyperliquid book for ${a} at $${notional}; slippage falls back to ${CRYPTO_COSTS.slippage!.bps} bps`);
+    else perAsset[a] = bps;
+  }
+  return {
+    costs: {
+      commission: { type: 'fixed_bps', bps: HYPERLIQUID_TAKER_BPS },
+      slippage: { type: 'fixed_bps', bps: CRYPTO_COSTS.slippage!.bps, perAsset },
+    },
+    warnings,
+  };
+}
+
+function costLabel(flags: Flags): string {
+  if (flags['template-costs']) return 'template';
+  return source(flags) === 'hyperliquid'
+    ? `${HYPERLIQUID_TAKER_BPS}bps taker + book slippage + funding`
+    : '10bps commission + 5bps slippage';
+}
+
 const WINDOW_DAYS: Record<string, number> = { '1m': 30, '5m': 180, '15m': 180, '30m': 180, '1h': 365 };
 const DAILY_START = '2020-09-01';
 const DAY = 86_400_000;
+export const WARMUP_DAYS: Record<string, number> = { '1d': 400, '1h': 60, '30m': 30, '15m': 30, '5m': 30, '1m': 7 };
 
 type Flags = Record<string, string | true>;
 
@@ -90,7 +128,28 @@ export interface Summary {
   costs: number;
   holdReturn: number;
   btcHoldReturn: number | null;
+  benchmark: string | null;
+  benchReturn: number | null;
   warnings: string[];
+}
+
+export type RunSlice = Pick<BacktestResult, 'mode' | 'dates' | 'nav' | 'fills' | 'transactionCosts' | 'warnings'> & {
+  weights: { values: readonly (readonly number[])[] };
+};
+
+export function sliceFrom(result: RunSlice, start: string): RunSlice | null {
+  const i = result.dates.findIndex((d) => d >= start);
+  if (i < 0 || result.dates.length - i < 2) return null;
+  const from = result.dates[i]!;
+  return {
+    mode: result.mode,
+    dates: result.dates.slice(i),
+    nav: result.nav.slice(i),
+    fills: result.fills.filter((f) => f.timestamp >= from),
+    weights: { values: result.weights.values.slice(i) },
+    transactionCosts: result.transactionCosts.slice(i),
+    warnings: result.warnings,
+  };
 }
 
 function recordingFetch(fetchBars: FetchBars, seen: Map<string, Map<string, number>>): FetchBars {
@@ -111,6 +170,7 @@ export function summarize(
   },
   closes: (asset: string) => Map<string, number> | undefined,
   warnings: string[],
+  benchmark: string | null = null,
 ): Summary {
   const { dates, nav } = result;
   const first = dates[0]!;
@@ -149,16 +209,23 @@ export function summarize(
     costs: result.transactionCosts.reduce((a, b) => a + b, 0) / nav[0]!,
     holdReturn: holds.reduce((a, b) => a + b, 0) / holds.length,
     btcHoldReturn: assets.includes('BTC-USD') ? hold('BTC-USD') : null,
-    warnings,
+    benchmark,
+    benchReturn: benchmark ? hold(benchmark) : null,
+    warnings: openAtStart(result) ? [...warnings, 'position open at the first bar; trades counts only changes after it'] : warnings,
   };
 }
 
+const side = (w: number) => (w > 1e-9 ? 1 : w < -1e-9 ? -1 : 0);
+
+const openAtStart = (result: { mode: string; weights: { values: readonly (readonly number[])[] } }): boolean =>
+  result.mode !== 'orders' && (result.weights.values[0]?.some((w) => side(w || 0) !== 0) ?? false);
+
+/** A long-to-short flip counts twice: an exit and an entry. */
 function entriesAndExits(weights: readonly (readonly number[])[]): number {
   let n = 0;
   for (let i = 1; i < weights.length; i++)
     weights[i]!.forEach((w, c) => {
-      const was = Math.abs(weights[i - 1]![c]! || 0) > 1e-9;
-      if (was !== Math.abs(w || 0) > 1e-9) n++;
+      n += Math.abs(side(w || 0) - side(weights[i - 1]![c]! || 0));
     });
   return n;
 }
@@ -229,15 +296,15 @@ export function windowStats(
   };
 }
 
-function holdFn(assets: string[], closes: (asset: string) => Map<string, number> | undefined) {
+export function holdFn(assets: string[], closes: (asset: string) => Map<string, number> | undefined) {
   return (from: string, to: string): number => {
     const rs = assets.map((a) => {
       const c = closes(a);
       const p0 = c?.get(from);
       const p1 = c?.get(to);
       return p0 && p1 ? p1 / p0 - 1 : NaN;
-    });
-    return rs.reduce((x, y) => x + y, 0) / rs.length;
+    }).filter(Number.isFinite);
+    return rs.length ? rs.reduce((x, y) => x + y, 0) / rs.length : NaN;
   };
 }
 
@@ -255,7 +322,7 @@ async function runFull(
   assets: string[],
   flags: Flags,
   notes: FetchNote[],
-): Promise<{ summary: Summary; result: BacktestResult; closes: (a: string) => Map<string, number> | undefined }> {
+): Promise<{ summary: Summary; result: RunSlice; closes: (a: string) => Map<string, number> | undefined }> {
   // Strategies pinned to a bar source (the long-history coinmetrics ones) default to it and to their own start.
   const own = str(flags, 'source') === undefined && SOURCES.includes(e.config.source as Source);
   const src = own ? (e.config.source as Source) : source(flags);
@@ -263,24 +330,79 @@ async function runFull(
   const window = defaultWindow(interval, flags, src);
   const start = own && str(flags, 'start') === undefined ? e.config.backtestPeriod.start : window.start;
   const end = window.end;
+  const warmup = warmupDays(flags, src, interval);
+  const loadFrom = warmup ? isoDay(Date.parse(start) - warmup * DAY) : start;
+  const universe = e.maxAssets === undefined ? await universeSchedule(flags, src, loadFrom, end) : null;
+  if (universe) assets = universeAssets(universe);
   const seen = new Map<string, Map<string, number>>();
   const fetchBars = recordingFetch(
     createFetchBars({ source: src, onFetch: (n) => notes.push(n) }),
     seen,
   );
-  const { result } = await runStrategy({
+  const capital = Number(str(flags, 'capital') ?? 100_000);
+  const priced = flags['template-costs']
+    ? null
+    : src === 'hyperliquid'
+      ? await hyperliquidCosts(assets, capital)
+      : { costs: CRYPTO_COSTS, warnings: [] };
+  const { result: full } = await runStrategy({
     strategy: e.id,
     assets,
-    start,
+    start: loadFrom,
     end,
     interval,
-    capital: Number(str(flags, 'capital') ?? 100_000),
+    capital,
     fetchBars,
-    ...(flags['template-costs'] ? {} : { costs: CRYPTO_COSTS }),
+    ...(priced && { costs: priced.costs }),
+    ...(priced && src === 'hyperliquid' && { fetchFunding: fetchHyperliquidFunding }),
     ...regimeGate(e, flags),
+    ...(universe && { universe }),
   });
+  full.warnings.push(...(priced?.warnings ?? []));
+  const result = warmup ? sliceFrom(full, start) : full;
+  if (!result) throw new Error(`fewer than 2 bars from ${start} to ${end}`);
+  if (warmup && full.dates[0]! > isoDay(Date.parse(loadFrom) + DAY))
+    result.warnings.push(`Warmup asked for ${warmup} days before ${start} but bars start ${full.dates[0]}`);
+  const benchmark = str(flags, 'benchmark')?.trim() ?? null;
+  if (benchmark) await fetchBars({ asset: benchmark, start, end, interval });
   const closes = (a: string) => seen.get(`${a}|${interval}`);
-  return { summary: summarize(e.id, assets, interval, result, closes, result.warnings), result, closes };
+  return { summary: summarize(e.id, assets, interval, result, closes, result.warnings, benchmark), result, closes };
+}
+
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+const UNIVERSE_EXCLUDE = ['PAXG-USD', 'USTC-USD'];
+let dailyBars: ReturnType<typeof hyperliquidDailyBars> | null = null;
+
+/**
+ * `--universe top:20[:month|week|day]` trades the top perps by 30-day notional volume, re-ranked on that
+ * schedule, in place of `--assets`. Strategies capped by maxAssets keep their fixed assets.
+ */
+async function universeSchedule(flags: Flags, src: Source, start: string, end: string): Promise<Membership[] | null> {
+  const spec = str(flags, 'universe');
+  if (spec === undefined) return null;
+  if (src !== 'hyperliquid') throw new Error('--universe needs --source hyperliquid');
+  return hyperliquidUniverse(spec, start, end);
+}
+
+export async function hyperliquidUniverse(spec: string, start: string, end: string): Promise<Membership[]> {
+  const [kind, n, every = DEFAULT_UNIVERSE.every] = spec.split(':');
+  if (kind !== 'top' || !Number.isInteger(Number(n)) || Number(n) < 1 || !['month', 'week', 'day'].includes(every))
+    throw new Error('--universe takes top:<n>[:month|week|day], e.g. top:20');
+  const rule: UniverseRule = { ...DEFAULT_UNIVERSE, top: Number(n), every: every as UniverseRule['every'], exclude: UNIVERSE_EXCLUDE };
+  dailyBars ??= hyperliquidDailyBars();
+  return rankUniverse(await dailyBars, rule, Date.parse(start), Date.parse(end));
+}
+
+/** `--warmup <days>` loads bars before `--start` so lookbacks are formed when scoring begins. Default: on for Hyperliquid only. */
+function warmupDays(flags: Flags, src: Source, interval: string): number {
+  const raw = str(flags, 'warmup');
+  if (raw !== undefined) {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) throw new Error('--warmup takes a number of days');
+    return n;
+  }
+  return src === 'hyperliquid' ? (WARMUP_DAYS[interval] ?? 30) : 0;
 }
 
 /** `--regime 1400:1` drops long exposure while price is more than 100% above its 1400-bar SMA. */
@@ -299,7 +421,9 @@ const pct = (x: number | null): string => (x === null || !Number.isFinite(x) ? '
 const num = (x: number): string => (Number.isFinite(x) ? x.toFixed(2) : '—');
 
 function table(rows: Summary[]): string {
+  const bench = rows.find((r) => r.benchmark)?.benchmark;
   const head = ['#', 'strategy', 'int', 'assets', 'from', 'total', 'CAGR', 'Sharpe', 'maxDD', 'trades', 'costs', 'hold(EW)', 'vs hold'];
+  if (bench) head.push(bench, `vs ${bench}`);
   const body = rows.map((r, i) => [
     String(i + 1),
     r.strategy,
@@ -314,6 +438,7 @@ function table(rows: Summary[]): string {
     pct(r.costs),
     pct(r.holdReturn),
     pct(r.totalReturn - r.holdReturn),
+    ...(bench ? [pct(r.benchReturn), pct(r.benchReturn === null ? null : r.totalReturn - r.benchReturn)] : []),
   ]);
   const widths = head.map((h, c) => Math.max(h.length, ...body.map((r) => r[c]!.length)));
   const line = (cells: string[]): string =>
@@ -375,7 +500,7 @@ async function cmdAll(flags: Flags): Promise<void> {
     }
   }
   results.sort((a, b) => (Number.isFinite(b.sharpe) ? b.sharpe : -Infinity) - (Number.isFinite(a.sharpe) ? a.sharpe : -Infinity));
-  console.log(`\nSource: ${source(flags)}  costs: ${flags['template-costs'] ? 'template' : '10bps commission + 5bps slippage'}  ranked by Sharpe\n`);
+  console.log(`\nSource: ${source(flags)}  costs: ${costLabel(flags)}  ranked by Sharpe\n`);
   console.log(table(results));
   if (skipped.length) {
     console.log('\nSkipped:');
@@ -440,7 +565,7 @@ async function cmdWindows(flags: Flags): Promise<void> {
       process.stderr.write(`failed: ${(err as Error).message}\n`);
     }
   }
-  console.log(`\nSource: ${source(flags)}  costs: ${flags['template-costs'] ? 'template' : '10bps + 5bps'}  new window every ${step} days`);
+  console.log(`\nSource: ${source(flags)}  costs: ${costLabel(flags)}  new window every ${step} days`);
   for (const h of horizons) {
     const ranked = rows
       .flatMap((r) => r.stats.filter((s) => s.horizonDays === h).map((w) => ({ strategy: r.strategy, interval: r.interval, w })))
@@ -572,7 +697,7 @@ async function cmdCombine(flags: Flags): Promise<void> {
   };
 
   console.log(
-    `\nSource: ${source(flags)}  costs: ${flags['template-costs'] ? 'template' : '10bps + 5bps'}  ` +
+    `\nSource: ${source(flags)}  costs: ${costLabel(flags)}  ` +
       `${ids.length} candidates, combos of 1-${maxSize}, equal-weight sleeves rebalanced monthly`,
   );
   console.log(`Train ${dates[0]} -> ${dates[s - 1]} (picks made here)   Test ${dates[s - 1]} -> ${dates[last]} (unseen)`);

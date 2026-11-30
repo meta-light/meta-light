@@ -61,3 +61,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Price data and backtest results
 /.cache
+src/trading/todo.md
+src/trading/plan.md

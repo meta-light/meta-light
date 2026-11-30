@@ -1,6 +1,6 @@
 import { fetchCoinmetrics } from '../data/coinmetrics';
-import { alignAsOf, type SeriesPoint } from '../strategies/engine/index';
-import { sma } from '../strategies/engine/data';
+import { alignAsOf, type SeriesPoint } from '../engine/data';
+import { sma } from '../engine/data';
 import { daysSinceHigh, puellMultiple, rollingCorr } from './indicators';
 import { createFetchSeries, SERIES, type SeriesName } from './series';
 

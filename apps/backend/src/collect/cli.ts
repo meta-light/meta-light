@@ -11,7 +11,7 @@ async function main(): Promise<void> {
   if (cmd === 'paper') {
     setStore(sqlStore(sql));
     const report = await runPaper(sql, Date.now(), (m) => console.log(m));
-    console.log(report ? JSON.stringify(report, null, 2) : 'No successful collector run yet; nothing to paper trade.');
+    console.log(JSON.stringify(report, null, 2));
     return;
   }
   const groups: Record<string, Record<string, Job>> = { fast: FAST_JOBS, hourly: HOURLY_JOBS, daily: DAILY_JOBS };

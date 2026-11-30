@@ -1,9 +1,7 @@
-import {
-  equalWeightActive,
-  type Frame,
-  type StrategyConfig,
-  WeightsStrategy,
-} from '../core/index';
+import { equalWeightSigned, type Frame } from '../../core/frame';
+import { type StrategyConfig } from '../../core/types';
+import { WeightsStrategy } from '../../core/strategy';
+import { paramsFor } from '../../config';
 
 export const config: StrategyConfig = {
   strategyName: 'BollingerReversion',
@@ -21,32 +19,35 @@ export const config: StrategyConfig = {
 };
 
 export class BollingerReversion extends WeightsStrategy {
-  static readonly WINDOW = 20;
-  static readonly N_STD = 2.0;
-
   constructor(cfg: StrategyConfig = config) {
     super(cfg);
   }
 
   computeSignals(): Frame {
-    const { WINDOW, N_STD } = BollingerReversion;
+    const p = paramsFor('bollinger-reversion', this.config);
+    const short = p.mode === 'long-short';
     const close = this.data.getFeature('adj_close');
-    const mid = close.rollingMean(WINDOW);
-    const lower = mid.zip(close.rollingStd(WINDOW), (m, s) => m - N_STD * s);
+    const mid = close.rollingMean(p.period);
+    const std = close.rollingStd(p.period);
+    const lower = mid.zip(std, (m, s) => m - p.nStd * s);
+    const upper = mid.zip(std, (m, s) => m + p.nStd * s);
     return close.mapCols((col, inst) => {
       const lo = lower.col(inst);
+      const hi = upper.col(inst);
       const mi = mid.col(inst);
-      let holding = false;
+      let side = 0;
       return col.map((c, t) => {
-        if (Number.isNaN(lo[t]!) || Number.isNaN(mi[t]!)) holding = false;
-        else if (!holding && c < lo[t]!) holding = true;
-        else if (holding && c > mi[t]!) holding = false;
-        return holding ? 1 : 0;
+        if (Number.isNaN(lo[t]!) || Number.isNaN(mi[t]!)) side = 0;
+        else if (side === 0 && c < lo[t]!) side = 1;
+        else if (short && side === 0 && c > hi[t]!) side = -1;
+        else if (side === 1 && c > mi[t]!) side = 0;
+        else if (side === -1 && c < mi[t]!) side = 0;
+        return side;
       });
     });
   }
 
   computeWeights(): Frame {
-    return equalWeightActive(this.signals, 0.25);
+    return equalWeightSigned(this.signals, paramsFor('bollinger-reversion', this.config).cap);
   }
 }
