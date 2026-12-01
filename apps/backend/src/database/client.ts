@@ -1,14 +1,10 @@
-import { drizzle, type SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import {
   CLOUDFLARE_ACCOUNT_ID,
   CLOUDFLARE_DATABASE_ID,
   CLOUDFLARE_D1_TOKEN,
 } from '../env';
 import { ensureSchema } from './ensure';
-import * as schema from './schema';
 import type { Sql } from './sql';
-
-export type Database = SqliteRemoteDatabase<typeof schema>;
 
 interface D1Error {
   message?: string;
@@ -27,7 +23,7 @@ interface D1Response {
 const MISSING_CREDENTIALS =
   'Set CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_DATABASE_ID, and CLOUDFLARE_D1_TOKEN in Doppler or apps/backend/.env. The account id is on the Workers overview. The database id is on the D1 database page. Create an API token with D1 Edit permission.';
 
-let database: Database | null = null;
+let connected = false;
 let connecting: Promise<void> | null = null;
 let credentials: {
   accountId: string;
@@ -36,12 +32,7 @@ let credentials: {
 } | null = null;
 
 export function isDatabaseConnected(): boolean {
-  return database !== null;
-}
-
-export function getDb(): Database {
-  if (!database) throw new Error('D1 is not connected');
-  return database;
+  return connected;
 }
 
 function requireCredentials(): {
@@ -110,16 +101,6 @@ export async function queryObjects<T extends Record<string, unknown>>(
   return Array.isArray(statement.results) ? (statement.results as T[]) : [];
 }
 
-async function remoteQuery(
-  sql: string,
-  params: unknown[],
-  method: 'run' | 'all' | 'values' | 'get',
-): Promise<{ rows: any[] }> {
-  const rows = await d1Raw(sql, params);
-  if (method === 'get') return { rows: (rows[0] ?? null) as any };
-  return { rows: rows as any[] };
-}
-
 export function restSql(): Sql {
   return {
     async run(query, params = []) {
@@ -133,7 +114,7 @@ export function restSql(): Sql {
 }
 
 export async function connectDatabase(): Promise<void> {
-  if (database) return;
+  if (connected) return;
   if (connecting) return connecting;
   connecting = openDatabase();
   try {
@@ -150,15 +131,14 @@ async function openDatabase(): Promise<void> {
     await ensureSchema(async (statement) => {
       await d1Raw(statement, []);
     });
-    database = drizzle(remoteQuery, { schema });
+    connected = true;
   } catch (error) {
     credentials = null;
-    database = null;
     throw error;
   }
 }
 
 export async function closeDatabase(): Promise<void> {
-  database = null;
+  connected = false;
   credentials = null;
 }
