@@ -10,14 +10,16 @@ CREATE TABLE IF NOT EXISTS fetch_cache (
   PRIMARY KEY (key, part)
 );
 
-CREATE TABLE IF NOT EXISTS collector_runs (
-  job text NOT NULL,
+CREATE TABLE IF NOT EXISTS hl_perp_ctx (
+  coin text NOT NULL,
   t integer NOT NULL,
-  ok integer NOT NULL,
-  rows integer NOT NULL,
-  ms integer NOT NULL,
-  error text,
-  PRIMARY KEY (job, t)
+  mark_px real NOT NULL,
+  oracle_px real NOT NULL,
+  open_interest real NOT NULL,
+  funding real NOT NULL,
+  premium real,
+  day_ntl_vlm real NOT NULL,
+  PRIMARY KEY (coin, t)
 );
 
 CREATE TABLE IF NOT EXISTS nock_merge_mining (
@@ -59,6 +61,16 @@ CREATE TABLE IF NOT EXISTS paper_stats (
   sharpe real,
   updated_at integer NOT NULL,
   PRIMARY KEY (domain, strategy, scope, day)
+);
+
+CREATE TABLE IF NOT EXISTS paper_positions (
+  domain text NOT NULL,
+  strategy text NOT NULL,
+  asset text NOT NULL,
+  day text NOT NULL,
+  weight real NOT NULL,
+  updated_at integer NOT NULL,
+  PRIMARY KEY (domain, strategy, asset)
 );
 `;
 

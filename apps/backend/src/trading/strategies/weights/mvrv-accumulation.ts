@@ -2,7 +2,7 @@ import { type Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
 import { holdUntil } from '../../cycle/indicators';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 
 export const config: StrategyConfig = {
   strategyName: 'MVRVAccumulation',

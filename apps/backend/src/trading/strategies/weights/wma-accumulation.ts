@@ -2,7 +2,7 @@ import { type Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
 import { holdUntil } from '../../cycle/indicators';
-import { PARAMS, paramsFor } from '../../config';
+import { PARAMS, paramsFor } from '../../core/config';
 import { sma } from '../../engine/data';
 
 const { w200: W200, w300: W300, w350: W350 } = PARAMS['wma-accumulation'];

@@ -22,10 +22,9 @@ import bs58 from 'bs58';
 export type SolanaNetwork = 'mainnet' | 'devnet' | 'testnet' | 'localnet';
 export type TransactionVersion = 'legacy' | 0;
 
-const SOLANA_PRIVATE_KEY = process.env.SOLANA_PRIVATE_KEY;
+const SOLANA_PRIVATE_KEY = '';
 const TOKENKEG_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const FLUXBEAM_API_KEY =
-  process.env.FLUXBEAM_API_KEY || process.env.FLUXBEAM_KEY;
+const FLUXBEAM_API_KEY = process.env.FLUXBEAM_API_KEY;
 const SOLANA_RPCS = [
   `https://mainnet.helius-rpc.com/?api-key=${process.env.HELIUS_KEY}`,
   'https://api.mainnet-beta.solana.com',

@@ -2,7 +2,7 @@ import { type Bar, type StrategyConfig } from '../../core/types';
 import { isNum } from '../../core/frame';
 import { OrdersStrategy } from '../../core/strategy';
 import { round2 } from '../../core/indicators';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 
 export const config: StrategyConfig = {
   strategyName: 'IntradayStopBreakout30m',

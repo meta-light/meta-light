@@ -2,7 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_CACHE_DIR } from '../data/cache';
 import { CITIES, cityById, VENUES, type Venue } from '../data/stations';
-import { DEFAULT_FILL, type Stats, type Strategy } from '../engine/events';
+import { DEFAULT_FILL, type Stats } from '../engine/events';
+import type { WeatherStrategy } from '../toolkit/weather-events';
 import { calibration } from '../toolkit/calibration';
 import { DEFAULT_MODEL, LEAD_NAMES } from '../toolkit/forecast-model';
 import { backtest, eventViews, loadCity, validate, type VenueData } from '../engine/event-run';
@@ -127,7 +128,7 @@ async function main(): Promise<void> {
     const split = flags.split ?? '2026-01-01';
     const fills = fillsOf(flags);
     const edges = flags['min-edge'] ? flags['min-edge'].split(',').map(Number) : [...MIN_EDGES];
-    const lineups: Record<string, () => Strategy[]> = {
+    const lineups: Record<string, () => WeatherStrategy[]> = {
       explore,
       v2: v2Lineup,
       v3: v3Lineup,

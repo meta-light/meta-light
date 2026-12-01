@@ -1,7 +1,7 @@
 import { equalWeightSigned, type Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { type Mode, type Params, paramsFor, type StrategyId } from '../../config';
+import { type Mode, type Params, paramsFor, type StrategyId } from '../../core/config';
 import {
   adxScore,
   bollingerScore,
@@ -20,7 +20,7 @@ import {
 } from '../legacy/signals';
 
 type ThresholdId = {
-  [I in StrategyId]: Params<I> extends { threshold: number; mode: Mode } ? I : never;
+  [I in StrategyId]: Params<I> extends { threshold: number; mode: Mode; cap: number } ? I : never;
 }[StrategyId];
 
 /** One instrument's columns. The close-only scores read adjClose; the high/low ones read raw close. */
@@ -59,7 +59,7 @@ export function legacyStrategy<K extends ThresholdId>(
     }
 
     computeWeights(): Frame {
-      return equalWeightSigned(this.signals, this.config.maxPositionSize ?? 1);
+      return equalWeightSigned(this.signals, paramsFor(id, this.config).cap);
     }
   };
 }

@@ -66,10 +66,10 @@ function simulateOnePath(
 
 ### In this repo
 
-`apps/backend/src/trading/strategies/engine/walkforward/` already has:
+`apps/backend/src/trading/engine/walkforward/` already has:
 
 - `seededRandom(seed)` and `sampleWithoutReplacement` in `internal.ts`. Reuse them rather than adding another PRNG.
-- `bootstrapSharpeCi` in `statistics/aggregation.ts`, a stationary bootstrap (restart probability 1/√T) giving a 5–95% Sharpe interval. Follow its pattern for new bootstrap metrics.
+- `bootstrapSharpeCi` in `sharpe.ts`, a stationary bootstrap (restart probability 1/√T) giving a 5–95% Sharpe interval. Follow its pattern for new bootstrap metrics.
 
 ## Metrics worth simulating
 

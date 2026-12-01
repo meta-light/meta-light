@@ -1,9 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createFetchBars, type FetchNote, type Source, SOURCES } from './data';
-import { fetchHyperliquidFunding, hyperliquidDailyBars, hyperliquidSlippageBps } from './data/hyperliquid';
-import { DEFAULT_UNIVERSE, type Membership, rankUniverse, type UniverseRule, universeAssets } from './engine/universe';
-import { DEFAULT_CACHE_DIR } from './data/cache';
+import { createFetchBars, type FetchNote, type Source, SOURCES } from '../data';
+import { fetchHyperliquidFunding, hyperliquidDailyBars, hyperliquidPairs, hyperliquidSlippageBps, resolvePair } from '../data/hyperliquid';
+import { type DailyBar, DEFAULT_UNIVERSE, type Membership, rankUniverse, type UniverseRule, universeAssets } from '../engine/universe';
+import { blockworksMarketCaps } from '../data/blockworks';
+import { DEFAULT_CACHE_DIR } from '../data/cache';
 import {
   blendNav,
   type ComboScore,
@@ -14,14 +15,14 @@ import {
   scoreCombo,
   yearsBetween,
 } from './combine';
-import { REGISTRY, type StrategyEntry } from './engine/registry';
-import { type FetchBars, periodsPerYear, type RunOptions, runStrategy } from './engine/run';
-import type { BacktestResult } from './engine/backtester';
-import type { DataBar } from './engine/data';
-import { defaultRiskModel } from './engine/risk/factory';
-import { MaRegimeGate } from './engine/risk/ma-regime';
-import { RiskModelChain } from './engine/risk/base';
-import { toMs } from './engine/metrics/series';
+import { REGISTRY, type StrategyEntry } from '../engine/registry';
+import { type FetchBars, periodsPerYear, type RunOptions, runStrategy } from '../engine/run';
+import type { BacktestResult } from '../engine/backtester';
+import type { DataBar } from '../engine/data';
+import { defaultRiskModel } from '../engine/risk/factory';
+import { MaRegimeGate } from '../engine/risk/ma-regime';
+import { RiskModelChain } from '../engine/risk/base';
+import { toMs } from '../engine/metrics/series';
 
 export const UNIVERSE = ['BTC-USD', 'ETH-USD', 'SOL-USD'];
 
@@ -55,11 +56,31 @@ export async function hyperliquidCosts(assets: string[], notional: number): Prom
   };
 }
 
+/**
+ * Hyperliquid funding for bars from any source. An asset with no Hyperliquid perp pays none and gets a warning
+ * instead of failing the run; fetch errors still throw.
+ */
+export function perpFunding(
+  warnings: string[],
+  fetch: NonNullable<RunOptions['fetchFunding']> = fetchHyperliquidFunding,
+  pairs = hyperliquidPairs,
+): NonNullable<RunOptions['fetchFunding']> {
+  return async (asset, startMs, endMs) => {
+    try {
+      resolvePair(asset, await pairs(), { delisted: true });
+    } catch (err) {
+      warnings.push(`${asset} pays no funding: ${(err as Error).message}`);
+      return [];
+    }
+    return fetch(asset, startMs, endMs);
+  };
+}
+
 function costLabel(flags: Flags): string {
   if (flags['template-costs']) return 'template';
   return source(flags) === 'hyperliquid'
     ? `${HYPERLIQUID_TAKER_BPS}bps taker + book slippage + funding`
-    : '10bps commission + 5bps slippage';
+    : '10bps commission + 5bps slippage + Hyperliquid funding';
 }
 
 const WINDOW_DAYS: Record<string, number> = { '1m': 30, '5m': 180, '15m': 180, '30m': 180, '1h': 365 };
@@ -100,6 +121,7 @@ export function skipReason(e: StrategyEntry, assets: string[]): string | null {
   if (e.assetClass) return `built for ${e.assetClass}`;
   if (e.fixedUniverse) return `fixed universe (${e.config.instruments.join(', ')})`;
   if (assets.length < e.minAssets) return `needs ${e.minAssets}+ assets`;
+  if (e.needsOpenInterest) return 'needs recorded open interest; run it alone';
   return null;
 }
 
@@ -126,6 +148,8 @@ export interface Summary {
   maxDrawdown: number;
   trades: number;
   costs: number;
+  /** Funding P&L over the run as a fraction of starting NAV (negative: paid). Not part of `costs`. */
+  funding: number;
   holdReturn: number;
   btcHoldReturn: number | null;
   benchmark: string | null;
@@ -133,7 +157,7 @@ export interface Summary {
   warnings: string[];
 }
 
-export type RunSlice = Pick<BacktestResult, 'mode' | 'dates' | 'nav' | 'fills' | 'transactionCosts' | 'warnings'> & {
+export type RunSlice = Pick<BacktestResult, 'mode' | 'dates' | 'nav' | 'fills' | 'transactionCosts' | 'funding' | 'warnings'> & {
   weights: { values: readonly (readonly number[])[] };
 };
 
@@ -148,6 +172,7 @@ export function sliceFrom(result: RunSlice, start: string): RunSlice | null {
     fills: result.fills.filter((f) => f.timestamp >= from),
     weights: { values: result.weights.values.slice(i) },
     transactionCosts: result.transactionCosts.slice(i),
+    funding: result.funding.slice(i),
     warnings: result.warnings,
   };
 }
@@ -165,7 +190,7 @@ export function summarize(
   strategy: string,
   assets: string[],
   interval: string,
-  result: Pick<BacktestResult, 'dates' | 'nav' | 'fills' | 'transactionCosts' | 'mode'> & {
+  result: Pick<BacktestResult, 'dates' | 'nav' | 'fills' | 'transactionCosts' | 'funding' | 'mode'> & {
     weights: { values: readonly (readonly number[])[] };
   },
   closes: (asset: string) => Map<string, number> | undefined,
@@ -207,6 +232,7 @@ export function summarize(
     maxDrawdown: maxDd,
     trades: result.mode === 'orders' ? result.fills.length : entriesAndExits(result.weights.values),
     costs: result.transactionCosts.reduce((a, b) => a + b, 0) / nav[0]!,
+    funding: -result.funding.reduce((a, b) => a + b, 0) / nav[0]!,
     holdReturn: holds.reduce((a, b) => a + b, 0) / holds.length,
     btcHoldReturn: assets.includes('BTC-USD') ? hold('BTC-USD') : null,
     benchmark,
@@ -317,6 +343,14 @@ async function runOne(
   return (await runFull(e, assets, flags, notes)).summary;
 }
 
+async function openInterestSource(flag = '0xarchive') {
+  const m = await import('../data/open-interest');
+  if (flag === 'recorded') return m.fetchRecordedOpenInterest;
+  if (flag === '0xarchive')
+    return m.withFallback(m.fetchArchivedOpenInterest(), m.fetchCoinalyzeOpenInterest({ cacheOnly: true }));
+  throw new Error(`--oi must be 0xarchive or recorded, got ${flag}`);
+}
+
 async function runFull(
   e: StrategyEntry,
   assets: string[],
@@ -344,7 +378,7 @@ async function runFull(
     ? null
     : src === 'hyperliquid'
       ? await hyperliquidCosts(assets, capital)
-      : { costs: CRYPTO_COSTS, warnings: [] };
+      : { costs: CRYPTO_COSTS, warnings: [] as string[] };
   const { result: full } = await runStrategy({
     strategy: e.id,
     assets,
@@ -354,9 +388,13 @@ async function runFull(
     capital,
     fetchBars,
     ...(priced && { costs: priced.costs }),
-    ...(priced && src === 'hyperliquid' && { fetchFunding: fetchHyperliquidFunding }),
+    ...(priced && { fetchFunding: perpFunding(priced.warnings) }),
     ...regimeGate(e, flags),
     ...(universe && { universe }),
+    ...(str(flags, 'params') && { params: JSON.parse(str(flags, 'params')!) as object }),
+    ...(e.needsOpenInterest && {
+      fetchOpenInterest: await openInterestSource(str(flags, 'oi')),
+    }),
   });
   full.warnings.push(...(priced?.warnings ?? []));
   const result = warmup ? sliceFrom(full, start) : full;
@@ -375,23 +413,57 @@ const UNIVERSE_EXCLUDE = ['PAXG-USD', 'USTC-USD'];
 let dailyBars: ReturnType<typeof hyperliquidDailyBars> | null = null;
 
 /**
- * `--universe top:20[:month|week|day]` trades the top perps by 30-day notional volume, re-ranked on that
- * schedule, in place of `--assets`. Strategies capped by maxAssets keep their fixed assets.
+ * `--universe top:20[:month|week|day]` trades the top perps by 30-day notional volume (`mcap:20` by market cap),
+ * re-ranked on that schedule, in place of `--assets`. Strategies capped by maxAssets keep their fixed assets. The
+ * pool is always Hyperliquid's perps; with `--source binance` only the bars change, for history before Hyperliquid's.
  */
 async function universeSchedule(flags: Flags, src: Source, start: string, end: string): Promise<Membership[] | null> {
   const spec = str(flags, 'universe');
   if (spec === undefined) return null;
-  if (src !== 'hyperliquid') throw new Error('--universe needs --source hyperliquid');
-  return hyperliquidUniverse(spec, start, end);
+  if (src !== 'hyperliquid' && src !== 'binance') throw new Error('--universe needs --source hyperliquid or binance');
+  const universe = await hyperliquidUniverse(spec, start, end);
+  if (src === 'hyperliquid') return universe;
+  const fetchBars = createFetchBars({ source: src });
+  const dropped: string[] = [];
+  for (const asset of universeAssets(universe)) {
+    const bars = await fetchBars({ asset, start, end, interval: '1d' }).catch((err: Error) => {
+      if (/Invalid symbol/.test(err.message)) return [];
+      throw err;
+    });
+    if (!bars.length) dropped.push(asset);
+  }
+  if (dropped.length) console.log(`not on ${src}, dropped from the universe: ${dropped.join(' ')}`);
+  return universe.map((m) => ({ ...m, members: m.members.filter((a) => !dropped.includes(a)) }));
 }
 
+/**
+ * `top:<n>` ranks Hyperliquid perps on their own notional volume. `mcap:<n>` ranks the same perps, delisted ones
+ * included, on Blockworks circulating market cap as of the day before each rebalance, so it can reach back before
+ * a coin listed on Hyperliquid.
+ */
 export async function hyperliquidUniverse(spec: string, start: string, end: string): Promise<Membership[]> {
   const [kind, n, every = DEFAULT_UNIVERSE.every] = spec.split(':');
-  if (kind !== 'top' || !Number.isInteger(Number(n)) || Number(n) < 1 || !['month', 'week', 'day'].includes(every))
-    throw new Error('--universe takes top:<n>[:month|week|day], e.g. top:20');
+  if ((kind !== 'top' && kind !== 'mcap') || !Number.isInteger(Number(n)) || Number(n) < 1 || !['month', 'week', 'day'].includes(every))
+    throw new Error('--universe takes top:<n> or mcap:<n>, then optionally :month|week|day, e.g. top:20');
   const rule: UniverseRule = { ...DEFAULT_UNIVERSE, top: Number(n), every: every as UniverseRule['every'], exclude: UNIVERSE_EXCLUDE };
   dailyBars ??= hyperliquidDailyBars();
-  return rankUniverse(await dailyBars, rule, Date.parse(start), Date.parse(end));
+  const startMs = Date.parse(start);
+  const endMs = Date.parse(end);
+  if (kind === 'top') return rankUniverse(await dailyBars, rule, startMs, endMs);
+  return rankUniverse(await marketCapBars(Object.keys(await dailyBars), startMs - (rule.minAgeDays + 1) * DAY, endMs), { ...rule, lookbackDays: 1 }, startMs, endMs);
+}
+
+/** Market caps as daily bars of volume 1, so `rankUniverse` with a one-day lookback ranks on the latest closed day. */
+async function marketCapBars(assets: readonly string[], startMs: number, endMs: number): Promise<Record<string, DailyBar[]>> {
+  // Hyperliquid's k-prefixed perps (kPEPE) are 1000 units of the coin; the market cap is the coin's.
+  const symbol = (a: string) => a.replace(/-USD$/, '').replace(/^k(?=[A-Z])/, '');
+  const caps = await blockworksMarketCaps(assets.map(symbol), startMs, endMs);
+  const out: Record<string, DailyBar[]> = {};
+  for (const a of assets) {
+    const rows = caps[symbol(a).toUpperCase()];
+    if (rows) out[a] = rows.map(([t, usd]) => [t, usd, 1] as const);
+  }
+  return out;
 }
 
 /** `--warmup <days>` loads bars before `--start` so lookbacks are formed when scoring begins. Default: on for Hyperliquid only. */
@@ -422,7 +494,7 @@ const num = (x: number): string => (Number.isFinite(x) ? x.toFixed(2) : '—');
 
 function table(rows: Summary[]): string {
   const bench = rows.find((r) => r.benchmark)?.benchmark;
-  const head = ['#', 'strategy', 'int', 'assets', 'from', 'total', 'CAGR', 'Sharpe', 'maxDD', 'trades', 'costs', 'hold(EW)', 'vs hold'];
+  const head = ['#', 'strategy', 'int', 'assets', 'from', 'total', 'CAGR', 'Sharpe', 'maxDD', 'trades', 'costs', 'funding', 'hold(EW)', 'vs hold'];
   if (bench) head.push(bench, `vs ${bench}`);
   const body = rows.map((r, i) => [
     String(i + 1),
@@ -436,6 +508,7 @@ function table(rows: Summary[]): string {
     pct(r.maxDrawdown),
     String(r.trades),
     pct(r.costs),
+    pct(r.funding),
     pct(r.holdReturn),
     pct(r.totalReturn - r.holdReturn),
     ...(bench ? [pct(r.benchReturn), pct(r.benchReturn === null ? null : r.totalReturn - r.benchReturn)] : []),
@@ -769,7 +842,7 @@ async function main(): Promise<void> {
   if (cmd === 'windows') return cmdWindows(flags);
   if (cmd === 'combine') return cmdCombine(flags);
   if (cmd === 'list') return cmdList();
-  console.log('usage: bun src/trading/backtest.ts <list|run|all|check> [flags]; see the header of this file');
+  console.log('usage: bun src/trading/toolkit/backtest.ts <list|run|all|check> [flags]; see the header of this file');
 }
 
 if (import.meta.main) {

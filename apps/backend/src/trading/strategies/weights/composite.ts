@@ -1,7 +1,7 @@
 import { ewmMean, Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { deepMerge, PARAMS } from '../../config';
+import { deepMerge, PARAMS } from '../../core/config';
 import type { StrategyEntry } from '../../engine/registry';
 
 export interface CompositeMember {

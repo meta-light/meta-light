@@ -1,4 +1,5 @@
-import { insertRows, type Sql } from '../database/sql';
+import type { Sql } from '../database/sql';
+import { hyperliquidOpenInterest } from './hyperliquid';
 import { nockMergeMining } from './nock';
 
 const MIN = 60_000;
@@ -7,7 +8,9 @@ export type Job = (sql: Sql, now: number) => Promise<number>;
 
 export const FAST_JOBS: Record<string, Job> = {};
 
-export const HOURLY_JOBS: Record<string, Job> = {};
+export const HOURLY_JOBS: Record<string, Job> = {
+  'hyperliquid:open-interest': hyperliquidOpenInterest,
+};
 
 export const DAILY_JOBS: Record<string, Job> = {
   'nock:merge-mining': nockMergeMining,
@@ -21,8 +24,8 @@ export interface JobResult {
   error?: string;
 }
 
-export async function runJobs(sql: Sql, jobs: Record<string, Job>, now = Date.now()): Promise<JobResult[]> {
-  const results = await Promise.all(
+export function runJobs(sql: Sql, jobs: Record<string, Job>, now = Date.now()): Promise<JobResult[]> {
+  return Promise.all(
     Object.entries(jobs).map(async ([job, run]): Promise<JobResult> => {
       const start = Date.now();
       try {
@@ -32,12 +35,4 @@ export async function runJobs(sql: Sql, jobs: Record<string, Job>, now = Date.no
       }
     }),
   );
-  await insertRows(
-    sql,
-    'collector_runs',
-    ['job', 't', 'ok', 'rows', 'ms', 'error'],
-    results.map((r) => [r.job, now, r.ok ? 1 : 0, r.rows, r.ms, r.error ?? null]),
-    'ON CONFLICT (job, t) DO NOTHING',
-  );
-  return results;
 }

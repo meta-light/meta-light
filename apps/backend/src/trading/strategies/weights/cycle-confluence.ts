@@ -2,7 +2,7 @@ import { type Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
 import { holdUntil, puellMultiple } from '../../cycle/indicators';
-import { PARAMS, paramsFor } from '../../config';
+import { PARAMS, paramsFor } from '../../core/config';
 import { sma } from '../../engine/data';
 
 export const config: StrategyConfig = {

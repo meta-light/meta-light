@@ -7,6 +7,8 @@ export interface WeightCostBreakdown {
   transactionCosts: Frame;
   totalCost: number[];
   totalCostPct: number[];
+  /** Perp funding paid per bar, in currency (negative: received). Already included in `totalCost`. */
+  funding?: number[];
 }
 
 export interface WeightCostInput {

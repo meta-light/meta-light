@@ -1,8 +1,8 @@
 import { Controller, HttpCode, Post } from '@nestjs/common';
 import { restSql } from '../database/client';
 import { ensureRecorder } from '../database/recorder';
-import { runPaper } from '../trading/paper';
-import { setStore, sqlStore } from '../trading/store';
+import { runPaper } from '../trading/engine/paper';
+import { prodStore, setStore } from '../trading/data/store';
 
 @Controller('internal')
 export class PaperController {
@@ -14,7 +14,7 @@ export class PaperController {
     this.running ??= (async () => {
       const sql = restSql();
       await ensureRecorder(sql);
-      setStore(sqlStore(sql));
+      setStore(prodStore(sql));
       return runPaper(sql, Date.now(), (m) => console.log(m));
     })().finally(() => {
       this.running = null;

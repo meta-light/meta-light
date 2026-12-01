@@ -37,7 +37,7 @@ This applies to writing used to **develop** ideas: essays, theses, memos, argued
 
 ## Relation to other writing skills
 
-Use **stop-slop** to strip AI writing patterns and **research-writing** for house style and report structure. This skill comes before both: it finds where the thinking is wrong. Don't polish a passage whose idea hasn't been fixed yet.
+Use **stop-slop** to strip AI writing patterns, **orwell-rules** for word- and sentence-level plain English, and **research-writing** for house style and report structure. This skill comes before all three: it finds where the thinking is wrong. Don't polish a passage whose idea hasn't been fixed yet.
 
 ## Output
 

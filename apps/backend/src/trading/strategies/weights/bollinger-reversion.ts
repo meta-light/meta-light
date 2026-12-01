@@ -1,7 +1,7 @@
 import { equalWeightSigned, type Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 
 export const config: StrategyConfig = {
   strategyName: 'BollingerReversion',

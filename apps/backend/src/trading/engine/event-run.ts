@@ -1,16 +1,17 @@
 import { cliHighs, dailyMetarHighs, hourlyObs } from '../data/iem';
 import type { City, Venue } from '../data/stations';
-import { EventView, brier, fill, stats, type BrierRow, type FillParams, type Stats, type Strategy, type Trade, type MarketEvent } from './events';
+import { fill, stats, type FillParams, type Stats, type Trade } from './events';
 import { forecastSeries } from '../data/open-meteo';
 import { kalshiEvents } from '../data/kalshi';
 import { LEAD_NAMES, type CityData, type ModelParams } from '../toolkit/forecast-model';
 import { polymarketEvents } from '../data/polymarket';
+import { ForecastView, brier, type BrierRow, type WeatherEvent, type WeatherStrategy } from '../toolkit/weather-events';
 import { addDays } from '../utils/time';
 
 export interface VenueData {
   venue: Venue;
   city: City;
-  events: MarketEvent[];
+  events: WeatherEvent[];
   data: CityData;
 }
 
@@ -66,8 +67,8 @@ export function validate(v: VenueData): ValidationRow {
     const actual = v.data.actuals.get(ev.date);
     if (actual == null) continue;
     checked++;
-    const ours = ev.buckets.find((b) => actual >= b.lo && actual <= b.hi);
-    const won = ev.buckets.find((b) => b.result === 1);
+    const ours = ev.outcomes.find((b) => actual >= b.lo && actual <= b.hi);
+    const won = ev.outcomes.find((b) => b.result === 1);
     if (ours && ours === won) agree++;
     else mismatches.push({ date: ev.date, actual, won: won?.label ?? '-', settledHigh: ev.settledHigh });
   }
@@ -89,14 +90,14 @@ export interface BacktestResult {
   brier: BrierRow[];
 }
 
-export function eventViews(v: VenueData, model: ModelParams, fills: FillParams): EventView[] {
+export function eventViews(v: VenueData, model: ModelParams, fills: FillParams): ForecastView[] {
   const memo = new Map<string, number | null>();
-  return v.events.map((ev) => new EventView(ev, v.data, model, fills, memo));
+  return v.events.map((ev) => new ForecastView(ev, v.data, model, fills, memo));
 }
 
 export function backtest(
   venues: readonly VenueData[],
-  strategies: readonly Strategy[],
+  strategies: readonly WeatherStrategy[],
   model: ModelParams,
   fills: FillParams,
   split: string,
@@ -129,7 +130,7 @@ export function backtest(
     const cities: Record<string, Stats> = {};
     for (const v of venues) {
       const key = `${v.venue}:${v.city.id}`;
-      cities[key] = stats(mine.filter((t) => t.venue === v.venue && t.cityId === v.city.id));
+      cities[key] = stats(mine.filter((t) => t.venue === v.venue && t.market === v.city.id));
     }
     byCity[s.name] = cities;
   }

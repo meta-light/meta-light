@@ -68,16 +68,16 @@ describe('toMarketEvent', () => {
 
   it('rebuilds buckets in strike order with time-sorted quotes', () => {
     const ev = toMarketEvent(row({ T1: 0, B2: 1, T3: 0 }), snaps)!;
-    expect(ev.buckets.map((b) => [b.id, b.lo, b.hi, b.result])).toEqual([
+    expect(ev.outcomes.map((b) => [b.id, b.lo, b.hi, b.result])).toEqual([
       ['T1', -Infinity, 51, 0],
       ['B2', 52, 53, 1],
       ['T3', 54, Infinity, 0],
     ]);
-    expect(ev.buckets[0]!.quotes).toEqual([
+    expect(ev.outcomes[0]!.quotes).toEqual([
       { t: 1000, bid: 0.2, ask: 0.22 },
       { t: 2000, bid: 0.1, ask: 0.12 },
     ]);
-    expect(ev.buckets[2]!.quotes).toEqual([{ t: 2000, bid: null, ask: null }]);
+    expect(ev.outcomes[2]!.quotes).toEqual([{ t: 2000, bid: null, ask: null }]);
     expect(ev.fee).toEqual({ venue: 'kalshi', rate: 0.07 });
     expect(ev.settledHigh).toBe(53);
   });

@@ -10,8 +10,8 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assetsFor, skipReason, WARMUP_DAYS } from '../backtest';
-import { type Mode, PARAMS } from '../config';
+import { assetsFor, skipReason, WARMUP_DAYS } from '../toolkit/backtest';
+import { type Mode, PARAMS } from '../core/config';
 import { computeCompositeMetrics, fewFoldsWarning } from '../engine/walkforward/sharpe';
 import { REGISTRY, type StrategyEntry } from '../engine/registry';
 import { hasModeKnob } from './combo';

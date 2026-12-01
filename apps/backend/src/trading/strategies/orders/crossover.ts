@@ -1,7 +1,7 @@
 import { type Bar, type StrategyConfig } from '../../core/types';
 import { OrdersStrategy } from '../../core/strategy';
 import { sma } from '../../engine/data';
-import { type Entry, type Mode, paramsFor, type Protect } from '../../config';
+import { type Entry, type Mode, paramsFor, type Protect } from '../../core/config';
 import { bps, cached, closeMarket, entryOrder, orderConfig, PER_SHARE, protectOrder } from './templates';
 
 export interface CrossoverOrderParams {

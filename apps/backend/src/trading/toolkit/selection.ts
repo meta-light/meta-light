@@ -48,3 +48,29 @@ export function topKPerGroup<T>(
       return true;
     });
 }
+
+export interface Entry {
+  /** Win probability. */
+  p: number;
+  /** Dollars received on a win. */
+  payout: number;
+  /** Dollars paid to enter, fees included. */
+  cost: number;
+  /** Expected time the capital stays locked, in any unit shared by the candidates being compared. */
+  hold: number;
+}
+
+/** Expected profit per dollar per unit of hold, `(p × payout − cost) / (cost × hold)`. */
+export function edgePerTime(e: Entry): number {
+  if (!(e.cost > 0) || !(e.hold > 0)) return NaN;
+  return (e.p * e.payout - e.cost) / (e.cost * e.hold);
+}
+
+/** Candidates with positive edge per unit of time, best first; for strategies competing for one account. */
+export function rankByEdgePerTime<T>(candidates: readonly T[], entry: (c: T) => Entry): T[] {
+  return candidates
+    .map((c) => ({ c, s: edgePerTime(entry(c)) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.c);
+}

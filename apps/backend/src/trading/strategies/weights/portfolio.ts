@@ -1,7 +1,7 @@
 import { equalWeightActive, equalWeightSigned, Frame, isNum, mean, rolling, rollingCov, std, topN, variance } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { type Mode, paramsFor } from '../../config';
+import { type Mode, paramsFor } from '../../core/config';
 import { crossoverStrategy, etfConfig } from './templates';
 
 export interface WarmupParams {

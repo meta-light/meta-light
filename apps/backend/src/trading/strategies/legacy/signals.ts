@@ -1,4 +1,4 @@
-import { LEGACY, type Mode, type Params, PARAMS, SIGNALS } from '../../config';
+import { LEGACY, type Mode, type Params, PARAMS, SIGNALS } from '../../core/config';
 import { ema, rsi, sma } from '../../engine/data';
 import type { StrategyConfig } from '../../core/types';
 
@@ -424,7 +424,7 @@ export function liquidityScore(
 
 const orZero = (v: number): number => (Number.isNaN(v) ? 0 : v);
 
-export type CombinedMomentumParams = Omit<Params<'combined-momentum'>, 'mode' | 'threshold'>;
+export type CombinedMomentumParams = Omit<Params<'combined-momentum'>, 'mode' | 'threshold' | 'cap'>;
 
 export function combinedMomentumScore(
   close: readonly number[],

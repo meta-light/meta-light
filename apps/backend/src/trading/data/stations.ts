@@ -1,5 +1,4 @@
-export type Venue = 'kalshi' | 'polymarket';
-export const VENUES: readonly Venue[] = ['kalshi', 'polymarket'];
+export { type Venue, VENUES } from './venues';
 
 export interface Station {
   icao: string;

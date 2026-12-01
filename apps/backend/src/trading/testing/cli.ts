@@ -26,8 +26,8 @@
 //                        --asset / --interval: "BTC-USD:1d;ETH-USD:1d;SOL-USD:1d;BTC-USD:4h" (asset[,asset]:interval)
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { WindowStats } from '../backtest';
-import type { Mode } from '../config';
+import type { WindowStats } from '../toolkit/backtest';
+import type { Mode } from '../core/config';
 import { createFetchBars, type Source, SOURCES } from '../data';
 import { DEFAULT_CACHE_DIR } from '../data/cache';
 import { getStrategy } from '../engine/registry';

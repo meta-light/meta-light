@@ -1,5 +1,5 @@
 import type { Venue } from '../data/stations';
-import type { EventView } from '../engine/events';
+import type { ForecastView } from './weather-events';
 import type { Lead } from './forecast-model';
 import { addDays } from '../utils/time';
 
@@ -31,7 +31,7 @@ interface Acc {
   no: [number, number];
 }
 
-export function calibration(views: readonly EventView[], lead: Lead, filter: (v: EventView) => boolean = () => true): CalRow[] {
+export function calibration(views: readonly ForecastView[], lead: Lead, filter: (v: ForecastView) => boolean = () => true): CalRow[] {
   const acc: Acc[] = BIN_EDGES.map(() => ({ n: 0, mid: 0, wins: 0, yes: [0, 0], no: [0, 0] }));
   let venue: Venue = 'kalshi';
   for (const v of views) {
@@ -39,7 +39,7 @@ export function calibration(views: readonly EventView[], lead: Lead, filter: (v:
     venue = v.event.venue;
     const t = v.decision(lead);
     if (t >= v.event.closeMs) continue;
-    for (const b of v.event.buckets) {
+    for (const b of v.event.outcomes) {
       const m = v.mid(b, t);
       if (m == null) continue;
       const a = acc[binOf(m)]!;

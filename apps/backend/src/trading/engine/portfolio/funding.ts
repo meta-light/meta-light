@@ -49,6 +49,7 @@ export class FundingCostModel implements WeightCostModel {
     const base = this.inner.compute(input);
     const { actualWeights, nav } = input;
     const rates = reindexFrame(this.rates, actualWeights.index, actualWeights.columns);
+    const funding = base.transactionCosts.values.map(() => 0);
     const costs = base.transactionCosts.values.map((row, i) => {
       if (i === 0) return row;
       const held = actualWeights.values[i - 1]!;
@@ -57,7 +58,9 @@ export class FundingCostModel implements WeightCostModel {
       return row.map((c, j) => {
         const w = held[j]!;
         const r = rates.values[i]![j]!;
-        return Number.isFinite(w) && Number.isFinite(r) ? c + w * basis * r : c;
+        if (!Number.isFinite(w) || !Number.isFinite(r)) return c;
+        funding[i]! += w * basis * r;
+        return c + w * basis * r;
       });
     });
     const totalCost = costs.map((row) => row.reduce((s, v) => s + v, 0));
@@ -65,6 +68,7 @@ export class FundingCostModel implements WeightCostModel {
       ...base,
       transactionCosts: new Frame(base.transactionCosts.index, base.transactionCosts.columns, costs),
       totalCost,
+      funding: base.funding ? funding.map((f, i) => f + base.funding![i]!) : funding,
       totalCostPct: totalCost.map((c, i) => {
         const v = nav[i];
         return v ? c / v : 0;
