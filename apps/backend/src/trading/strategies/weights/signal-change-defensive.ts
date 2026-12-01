@@ -1,7 +1,7 @@
 import { equalWeightActive, Frame } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 import { sma } from '../../engine/data';
 
 export const config: StrategyConfig = {

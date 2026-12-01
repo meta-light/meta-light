@@ -1,4 +1,5 @@
-import type { EventView, Order, Side, Strategy } from '../../engine/events';
+import type { Order, Side } from '../../engine/events';
+import type { Bucket, ForecastView, WeatherStrategy } from '../../toolkit/weather-events';
 import { bucketProbs, predictor, residuals, type CityData, type Lead, type Predictor } from '../../toolkit/forecast-model';
 import { marketProbs } from './v1';
 import { addDays } from '../../utils/time';
@@ -42,7 +43,7 @@ export function bestFit(samples: readonly Sample[], date: string, lookback: numb
 export class FittedModel {
   private samples = new Map<string, Sample[]>();
   private seen = new Set<string>();
-  private memo = new WeakMap<EventView, Map<Lead, number[] | null>>();
+  private memo = new WeakMap<ForecastView, Map<Lead, number[] | null>>();
   private residualMemo = new WeakMap<CityData, Map<string, number | null>>();
 
   constructor(
@@ -51,15 +52,15 @@ export class FittedModel {
     readonly settleDays = 2,
   ) {}
 
-  probs(v: EventView, lead: Lead): number[] | null {
+  probs(v: ForecastView, lead: Lead): number[] | null {
     let byLead = this.memo.get(v);
     if (!byLead) this.memo.set(v, (byLead = new Map()));
     if (!byLead.has(lead)) byLead.set(lead, this.compute(v, lead));
     return byLead.get(lead)!;
   }
 
-  private compute(v: EventView, lead: Lead): number[] | null {
-    const { venue, cityId, date, buckets } = v.event;
+  private compute(v: ForecastView, lead: Lead): number[] | null {
+    const { venue, market: cityId, date, outcomes: buckets } = v.event;
     const pred = predictor(v.data, date, lead);
     if (!pred) return null;
     let rm = this.residualMemo.get(v.data);
@@ -92,24 +93,24 @@ export interface Filters {
 
 export const DEFAULT_FILTERS: Filters = { minEdge: 0.05, minPrice: 0.15, maxGap: 0.25, maxPerEvent: 1 };
 
-export function filteredOrders(v: EventView, t: number, probs: readonly number[], market: readonly number[], f: Filters): Order[] {
-  const out: Order[] = [];
-  v.event.buckets.forEach((b, i) => {
+export function filteredOrders(v: ForecastView, t: number, probs: readonly number[], market: readonly number[], f: Filters): Order<Bucket>[] {
+  const out: Order<Bucket>[] = [];
+  v.event.outcomes.forEach((b, i) => {
     const p = probs[i]!;
     if (Math.abs(p - market[i]!) > f.maxGap) return;
     for (const side of ['yes', 'no'] as Side[]) {
       const price = v.price(b, side, t);
       if (price == null || price < f.minPrice) continue;
       const edge = (side === 'yes' ? p : 1 - p) - price - v.feePer(price);
-      if (edge > f.minEdge) out.push({ bucket: b, side, t, edge });
+      if (edge > f.minEdge) out.push({ outcome: b, side, t, edge });
     }
   });
   return out.sort((a, b) => b.edge! - a.edge!).slice(0, f.maxPerEvent);
 }
 
-type ProbSource = (v: EventView, lead: Lead) => number[] | null;
+type ProbSource = (v: ForecastView, lead: Lead) => number[] | null;
 
-function filtered(name: string, lead: Lead, source: ProbSource, f: Filters, w = 1): Strategy {
+function filtered(name: string, lead: Lead, source: ProbSource, f: Filters, w = 1): WeatherStrategy {
   const clip = (p: number) => Math.min(0.995, Math.max(0.005, p));
   const logit = (p: number) => Math.log(clip(p) / (1 - clip(p)));
   return {
@@ -130,25 +131,25 @@ function filtered(name: string, lead: Lead, source: ProbSource, f: Filters, w = 
   };
 }
 
-export function confirmedFade(model: FittedModel, lead: Lead, lo = 0.05, hi = 0.2, ratio = 0.5): Strategy {
+export function confirmedFade(model: FittedModel, lead: Lead, lo = 0.05, hi = 0.2, ratio = 0.5): WeatherStrategy {
   return {
     name: `v2-fade-${lead}`,
     decide(v) {
       const probs = model.probs(v, lead);
       if (!probs) return [];
       const t = v.decision(lead);
-      return v.event.buckets.flatMap((b, i) => {
+      return v.event.outcomes.flatMap((b, i) => {
         const m = v.mid(b, t);
-        return m != null && m >= lo && m <= hi && probs[i]! <= ratio * m ? [{ bucket: b, side: 'no' as const, t }] : [];
+        return m != null && m >= lo && m <= hi && probs[i]! <= ratio * m ? [{ outcome: b, side: 'no' as const, t }] : [];
       });
     },
   };
 }
 
-export function v2Lineup(model = new FittedModel()): Strategy[] {
+export function v2Lineup(model = new FittedModel()): WeatherStrategy[] {
   const fitted: ProbSource = (v, lead) => model.probs(v, lead);
   const raw: ProbSource = (v, lead) => v.probs(lead);
-  const out: Strategy[] = [];
+  const out: WeatherStrategy[] = [];
   for (const lead of ['d-2', 'd-1', 'd0-am'] as Lead[]) {
     out.push(filtered(`v2-raw-${lead}@0.06`, lead, raw, { ...DEFAULT_FILTERS, minEdge: 0.06 }));
     for (const e of [0.03, 0.06, 0.1]) out.push(filtered(`v2-edge-${lead}@${e}`, lead, fitted, { ...DEFAULT_FILTERS, minEdge: e }));

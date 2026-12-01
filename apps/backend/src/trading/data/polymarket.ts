@@ -1,8 +1,9 @@
-import { cachedJson } from '../store';
+import { cachedJson } from './store';
 import { getJsonText } from './interval';
 import { mapPool, rateLimiter } from '../utils/async';
 import { type GammaEvent, parseList, parseTitle, SERIES_IDS } from './prediction-markets';
-import type { Bucket, MarketEvent, Quote } from '../engine/events';
+import type { Quote } from '../engine/events';
+import type { Bucket, WeatherEvent } from '../toolkit/weather-events';
 
 export { type GammaEvent, type GammaMarket, parseTitle, SERIES_IDS } from './prediction-markets';
 
@@ -47,7 +48,7 @@ export interface LoadOptions {
   onProgress?: (done: number, total: number) => void;
 }
 
-export async function polymarketEvents(cityId: string, series: string, opts: LoadOptions): Promise<MarketEvent[]> {
+export async function polymarketEvents(cityId: string, series: string, opts: LoadOptions): Promise<WeatherEvent[]> {
   const id = SERIES_IDS[series];
   if (id == null) throw new Error(`No Polymarket series id for ${series}`);
   const events = (await closedEvents(id, opts)).filter((e) => {
@@ -97,7 +98,7 @@ export async function polymarketEvents(cityId: string, series: string, opts: Loa
   );
 
   return pending
-    .map(({ event, rows }): MarketEvent => {
+    .map(({ event, rows }): WeatherEvent => {
       const buckets: Bucket[] = rows
         .map((r) => ({
           id: r.token,
@@ -110,10 +111,10 @@ export async function polymarketEvents(cityId: string, series: string, opts: Loa
         .sort((a, b) => a.lo - b.lo);
       return {
         venue: 'polymarket',
-        cityId,
+        market: cityId,
         date: event.endDate.slice(0, 10),
         closeMs: event.closedTime ? parseTime(event.closedTime) : Infinity,
-        buckets,
+        outcomes: buckets,
         fee: { venue: 'polymarket', rate: Math.max(...rows.map((r) => r.fee)) },
         settledHigh: null,
       };

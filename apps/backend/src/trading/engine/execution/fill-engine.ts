@@ -739,6 +739,11 @@ export class FillEngine implements CoreFillEngine {
     return expire;
   }
 
+  /** Books a fill made outside the order book, such as a liquidation, so it shows in `fillHistory`. */
+  bookFill(fill: Fill): void {
+    this.recordFill(fill);
+  }
+
   private recordFill(fill: Fill): void {
     this.fills.push(fill);
     this.lastFillByInstrument.set(fill.instrument, fill);

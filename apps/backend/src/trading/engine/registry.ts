@@ -3,8 +3,11 @@ import type { StrategyConfig } from '../core/types';
 import * as bollingerReversion from '../strategies/weights/bollinger-reversion';
 import * as cycleConfluence from '../strategies/weights/cycle-confluence';
 import * as dailyPartialDrift from '../strategies/weights/daily-partial-drift';
+import * as cashCarry from '../strategies/weights/cash-carry';
 import * as fundingCarry from '../strategies/weights/funding-carry';
 import * as macdTrend from '../strategies/weights/macd-trend';
+import * as neutral from '../strategies/weights/neutral';
+import * as oiFlush from '../strategies/weights/oi-flush';
 import * as mvrvAccumulation from '../strategies/weights/mvrv-accumulation';
 import * as monthlyInverseVol from '../strategies/weights/monthly-inverse-vol';
 import * as signalChangeDefensive from '../strategies/weights/signal-change-defensive';
@@ -19,6 +22,7 @@ import * as crossover from '../strategies/orders/crossover';
 import * as rsi from '../strategies/orders/rsi';
 import * as intraday30mStopBreakout from '../strategies/orders/intraday-30m-stop-breakout';
 import * as limitTrendPullback from '../strategies/orders/limit-trend-pullback';
+import * as liquiditySweep from '../strategies/orders/liquidity-sweep';
 import * as monthlyRotationOrders from '../strategies/orders/monthly-rotation-orders';
 import * as ocoDipOrBreakout from '../strategies/orders/oco-dip-or-breakout';
 
@@ -32,12 +36,16 @@ export interface StrategyEntry {
   maxAssets?: number;
   fixedUniverse?: boolean;
   assetClass?: 'fx' | 'futures';
+  /** Reads `getFeature('funding')`, so it only runs where the caller passes `fetchFunding`. */
+  needsFunding?: boolean;
+  /** Reads `getFeature('open_interest')`, so it only runs where the caller passes `fetchOpenInterest`. */
+  needsOpenInterest?: boolean;
   create(config: StrategyConfig): Strategy;
 }
 
 type Options = Pick<
   StrategyEntry,
-  'minAssets' | 'maxAssets' | 'fixedUniverse' | 'assetClass'
+  'minAssets' | 'maxAssets' | 'fixedUniverse' | 'assetClass' | 'needsFunding' | 'needsOpenInterest'
 >;
 
 function def(
@@ -152,7 +160,11 @@ const ENTRIES: StrategyEntry[] = [
   ),
   def('macd-signal', 'weights', legacy.MACDSignal, legacy.MACDSignal),
   def('macd-trend', 'weights', macdTrend, macdTrend.MACDTrend),
-  def('funding-carry', 'weights', fundingCarry, fundingCarry.FundingCarry, PORTFOLIO),
+  def('funding-carry', 'weights', fundingCarry, fundingCarry.FundingCarry, { ...PORTFOLIO, needsFunding: true }),
+  def('cash-carry', 'weights', cashCarry, cashCarry.CashCarry, { ...PORTFOLIO, needsFunding: true }),
+  def('oi-flush', 'weights', oiFlush, oiFlush.OiFlush, { needsOpenInterest: true }),
+  def('funding-carry-neutral', 'weights', { config: neutral.carryConfig }, neutral.FundingCarryNeutral, { ...PORTFOLIO, needsFunding: true }),
+  def('xs-momentum-neutral', 'weights', { config: neutral.momentumConfig }, neutral.XSMomentumNeutral, PORTFOLIO),
   def('mean-reversion', 'weights', legacy.MeanReversion, legacy.MeanReversion),
   def(
     'monthly-circuit-breaker',
@@ -338,6 +350,7 @@ const ENTRIES: StrategyEntry[] = [
     crossover.SignalChangeRotationOrders,
     crossover.SignalChangeRotationOrders,
   ),
+  def('liquidity-sweep-reversal', 'orders', liquiditySweep, liquiditySweep.LiquiditySweepReversal),
   def(
     'stop-breakout-entry',
     'orders',

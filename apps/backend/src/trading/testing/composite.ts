@@ -5,13 +5,15 @@
  * from that fold's train months only. Each fold's pick is then rerun through the real engine.
  *
  *   bun src/trading/testing/composite.ts [--start 2026-05-28] [--end 2026-11-28] [--universe top:20] [--source hyperliquid|binance] [--run <dir>]
- *     [--candidates registry|survey] [--train 3] [--min 1] [--vol-bars 0] [--objective sharpe|robust] [--bag 1]
+ *     [--candidates registry|survey] [--members id,id,...] [--train 3] [--min 1] [--vol-bars 0] [--objective sharpe|robust] [--bag 1]
  *     [--vol-target 0.2] [--dd 0.05,0.15] [--kelly 0.25] [--kelly-cap 1] [--lev-buffer 3]
- *     [--stops] [--stops-fill close|intrabar] [--atr-bars 24] [--catastrophe 6] [--funding-skip]
+ *     [--stops] [--stops-fill close|intrabar] [--atr-bars 24] [--catastrophe 6] [--funding-skip] [--band 0.2]
  *     [--fee taker|maker] [--margin cross|isolated] [--prior-trials 0] [--label name]
  *
  * --prior-trials adds variants already tried elsewhere (earlier runs on overlapping data) to the deflated Sharpe's
  * trial count, so a pre-registered run pays for the search that led to it.
+ * --members replaces --candidates with an explicit list. Each fold report's `members` holds every candidate's
+ * train and test Sharpe at its train-best scale, for picking such a list.
  * --min: a pick holds at least this many members, and a fold with fewer positive-train members stays in cash.
  * --vol-bars: size positions by 1/EWMA vol over that many bars (0 is 1/N). --objective robust scores a train
  * window by the lower quartile of its two-week Sharpes. --bag averages the books of the top k picks.
@@ -33,6 +35,10 @@
  * --funding-skip flattens an asset while the side it holds has paid more trailing funding (24 bars) than the
  * chosen book's train edge per bar per unit of exposure. It runs before the stops search and is kept only when
  * it raises the train objective.
+ * --band x lets each held weight drift with its asset's return and trades it back to target only once it is more than
+ * x of target away (or the target flips side or goes flat); --band 0 is per-bar rebalancing with that drift
+ * traded every bar, the baseline to compare against. Without the flag the sim holds target exactly and charges no
+ * drift turnover. Sim only: the engine rerun still rebalances every bar.
  * --fee maker prices every fill at the maker fee with no slippage, in the sim and the engine rerun: an upper
  * bound, since it assumes resting orders always fill. --margin isolated (with --lev-buffer) bounds each position
  * on its own worst move instead of the book's, and a test-month breach loses only that position's margin, its
@@ -40,12 +46,13 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HYPERLIQUID_MAKER_BPS, skipReason } from '../backtest';
+import { HYPERLIQUID_MAKER_BPS, skipReason } from '../toolkit/backtest';
 import { Frame } from '../core/frame';
 import { WeightsStrategy } from '../core/strategy';
-import { PARAMS } from '../config';
+import { PARAMS } from '../core/config';
 import { intervalMs } from '../data/interval';
 import { fundingPerBar, type FundingRate } from '../engine/portfolio/funding';
+import { bandHold } from '../engine/portfolio/rebalance';
 import { getStrategy, REGISTRY, type StrategyEntry } from '../engine/registry';
 import { runStrategy } from '../engine/run';
 import { membershipMask } from '../engine/universe';
@@ -106,6 +113,8 @@ interface Member {
 
 interface Sim {
   r: Float64Array;
+  /** Funding P&L per bar as a fraction of NAV, already inside `r` (negative: paid). */
+  fund: Float64Array;
   turn: Float64Array;
   trades: Uint16Array;
   maint?: Float64Array;
@@ -138,14 +147,16 @@ async function main(): Promise<void> {
   if (catastrophe !== null && stops) throw new Error('--catastrophe is a fixed stop; it cannot be combined with the --stops search');
   const stopsFill = (flag('stops-fill') ?? 'close') as StopFill;
   const atrBars = Number(flag('atr-bars') ?? 24);
+  const band = flag('band') !== undefined ? Number(flag('band')) : null;
+  if (band !== null && !(band >= 0)) throw new Error('--band must be a number >= 0');
   const fundingSkip = args.includes('--funding-skip');
   const fee = flag('fee') ?? 'taker';
   const margin = flag('margin') ?? 'cross';
   const vote = flag('vote') ? Number(flag('vote')) : null;
   const priorTrials = Number(flag('prior-trials') ?? 0);
-  const candidates = flag('candidates') === 'survey'
+  const candidates = flag('members')?.split(',') ?? (flag('candidates') === 'survey'
     ? SURVEY_CANDIDATES
-    : [...REGISTRY.values()].filter((e) => e.mode === 'weights' && e.maxAssets === undefined).map((e) => e.id);
+    : [...REGISTRY.values()].filter((e) => e.mode === 'weights' && e.maxAssets === undefined).map((e) => e.id));
   const { runDir, fetchBars, fetchFunding, universe, costs: takerCosts, members: assets, ppy, btcReturns, maintenance, coverage } = await hyperliquidRun({
     start, end, spec, source: (flag('source') ?? 'hyperliquid') as BarSource, ...(flag('run') && { runDir: flag('run') }),
   });
@@ -299,22 +310,27 @@ async function main(): Promise<void> {
       m = riskMultiplier(own, risk);
     }
     const r = new Float64Array(T);
+    const fundPnl = new Float64Array(T);
     const turn = new Float64Array(T);
     const trades = new Uint16Array(T);
     const maint = levBuffer !== null ? new Float64Array(T) : undefined;
     const tier = levBuffer !== null ? new Float64Array(T) : undefined;
     let held = new Float64Array(A);
     let prev = new Float64Array(A);
+    const drifted = band !== null ? new Float64Array(A) : null;
+    const move = new Float64Array(A);
     for (let t = 0; t < end; t++) {
       let pnl = 0;
       let tc = 0;
       let to = 0;
       for (let a = 0; a < A; a++) {
         const h = held[a]!;
-        const d = Math.abs(h - prev[a]!);
+        const d = Math.abs(h - (drifted ? drifted[a]! : prev[a]!));
         const px = exit ? exit[t * A + a]! : NaN;
         const r = Number.isNaN(px) ? ret[t * A + a]! : px / stopBars[a]!.close[t - 1]! - 1;
+        move[a] = r;
         pnl += h * r - prev[a]! * fund[t * A + a]!;
+        fundPnl[t]! -= prev[a]! * fund[t * A + a]!;
         if (held_) {
           held_.held[t * A + a] = h;
           held_.move[t * A + a] = r;
@@ -325,6 +341,7 @@ async function main(): Promise<void> {
       }
       r[t] = pnl - tc;
       turn[t] = to;
+      if (drifted) for (let a = 0; a < A; a++) drifted[a] = (held[a]! * (1 + move[a]!)) / (1 + r[t]!);
       if (maint && tier) {
         for (let a = 0; a < A; a++) {
           const h = Math.abs(held[a]!);
@@ -342,9 +359,12 @@ async function main(): Promise<void> {
         if (mask[t * A + a]) left += Math.abs(v);
       }
       [prev, held] = [held, prev];
-      for (let a = 0; a < A; a++) held[a] = left > 0 && mask[t * A + a] ? (target[t * A + a]! * k * gross * INVESTED) / left : 0;
+      for (let a = 0; a < A; a++) {
+        const want = left > 0 && mask[t * A + a] ? (target[t * A + a]! * k * gross * INVESTED) / left : 0;
+        held[a] = drifted ? bandHold(drifted[a]!, want, band!) : want;
+      }
     }
-    return { r, turn, trades, ...(maint && tier && { maint, tier }) };
+    return { r, fund: fundPnl, turn, trades, ...(maint && tier && { maint, tier }) };
   }
 
   function score(members: readonly Member[], weights: readonly number[], end = T): Float32Array {
@@ -365,6 +385,7 @@ async function main(): Promise<void> {
     while (hi < barDays.length && barDays[hi]! <= to) hi++;
     return [lo, hi];
   };
+  const addUp = (x: readonly number[]) => x.reduce((a, b) => a + b, 0);
   const slice = (x: ArrayLike<number>, [lo, hi]: Window) => Array.from({ length: hi - lo }, (_, i) => x[lo + i]!);
   const fastSharpe = (s: Sim, [lo, hi]: Window, penalty: number) => {
     let sum = 0;
@@ -421,9 +442,11 @@ async function main(): Promise<void> {
   const describeOne = (p: Pick) =>
     p.members.map((m, k) => (p.weights[k] ? `${m.entry.id}@${m.scale}*${p.weights[k]}` : null)).filter(Boolean).join(' + ') + ` | ${p.enter}/${p.exit}`;
   const describe = (ps: Pick[]) => (ps.length ? ps.length === 1 ? describeOne(ps[0]!) : `bag of ${ps.length}, top: ${describeOne(ps[0]!)}` : 'cash');
-  const flat: Sim = { r: new Float64Array(T), turn: new Float64Array(T), trades: new Uint16Array(T) };
+  const flat: Sim = { r: new Float64Array(T), fund: new Float64Array(T), turn: new Float64Array(T), trades: new Uint16Array(T) };
   const stitched = { composite: [] as number[], equal: [] as number[], bestSingle: [] as number[], btc: [] as number[] };
+  const funding = { composite: 0, equal: 0, bestSingle: 0 };
   const tradeCount = { composite: 0, equal: 0, bestSingle: 0 };
+  const turnover = { composite: 0, equal: 0, bestSingle: 0 };
   let testDays = 0;
   const foldReports: Record<string, unknown>[] = [];
   const picks: { test: Window; picks: Pick[]; sim: Sim; rule: StopRule; edge: number | null }[] = [];
@@ -633,9 +656,14 @@ async function main(): Promise<void> {
     stitched.equal.push(...slice(eq.sim.r, test));
     stitched.bestSingle.push(...slice(bestSingle.r, test));
     stitched.btc.push(...slice(btc, test));
+    const fundingPnl = { composite: addUp(slice(top.sim.fund, test)) * size, equal: addUp(slice(eq.sim.fund, test)), bestSingle: addUp(slice(bestSingle.fund, test)) };
+    for (const k of Object.keys(funding) as (keyof typeof funding)[]) funding[k] += fundingPnl[k];
     tradeCount.composite += countTrades(top.sim, test);
     tradeCount.equal += countTrades(eq.sim, test);
     tradeCount.bestSingle += countTrades(bestSingle, test);
+    turnover.composite += addUp(slice(top.sim.turn, test)) * size;
+    turnover.equal += addUp(slice(eq.sim.turn, test));
+    turnover.bestSingle += addUp(slice(bestSingle.turn, test));
     testDays += spanDays(test);
     picks.push({ test, picks: top.pick, sim: top.sim, rule, edge });
     const total = (x: number[]) => x.reduce((p, v) => p * (1 + v), 1) - 1;
@@ -648,6 +676,7 @@ async function main(): Promise<void> {
       train: [f.trainStart, f.effectiveIsEnd],
       test: [f.oosStart, f.oosEnd],
       pool: best.slice(0, POOL).map((x) => ({ id: x.m.entry.id, scale: x.m.scale, trainSharpe: x.sharpe })),
+      members: Object.fromEntries(best.map((x) => [x.m.entry.id, { scale: x.m.scale, train: x.sharpe, test: fastSharpe(singles.get(x.m)!, test, 0) }])),
       pick: describe(top.pick),
       trainSharpe: top.train,
       size,
@@ -657,6 +686,7 @@ async function main(): Promise<void> {
       ...(fundingSkip && { fundingEdge: edge }),
       trials: trials.length,
       testStats: stats(testR, ppy),
+      fundingPnl,
       tradesPerDay: countTrades(top.sim, test) / spanDays(test),
       equal: { enter: eq.enter, exit: eq.exit, test: stats(slice(eq.sim.r, test), ppy) },
       bestSingle: { id: `${best[0]!.m.entry.id}@${best[0]!.m.scale}`, test: stats(slice(bestSingle.r, test), ppy) },
@@ -707,9 +737,9 @@ async function main(): Promise<void> {
     return { worstDay: sorted[0]!, cvar5: tail.reduce((s, x) => s + x, 0) / tail.length };
   };
   const summary = {
-    composite: { ...stats(stitched.composite, ppy), ...downside(stitched.composite), worstMonth: Math.min(...monthly.composite), months: monthly.composite, tradesPerDay: tradeCount.composite / testDays },
-    equal: { ...stats(stitched.equal, ppy), ...downside(stitched.equal), tradesPerDay: tradeCount.equal / testDays },
-    bestSingle: { ...stats(stitched.bestSingle, ppy), ...downside(stitched.bestSingle), worstMonth: Math.min(...monthly.bestSingle), months: monthly.bestSingle, tradesPerDay: tradeCount.bestSingle / testDays },
+    composite: { ...stats(stitched.composite, ppy), ...downside(stitched.composite), fundingPnl: funding.composite, worstMonth: Math.min(...monthly.composite), months: monthly.composite, tradesPerDay: tradeCount.composite / testDays, turnoverPerDay: turnover.composite / testDays },
+    equal: { ...stats(stitched.equal, ppy), ...downside(stitched.equal), fundingPnl: funding.equal, tradesPerDay: tradeCount.equal / testDays, turnoverPerDay: turnover.equal / testDays },
+    bestSingle: { ...stats(stitched.bestSingle, ppy), ...downside(stitched.bestSingle), fundingPnl: funding.bestSingle, worstMonth: Math.min(...monthly.bestSingle), months: monthly.bestSingle, tradesPerDay: tradeCount.bestSingle / testDays, turnoverPerDay: turnover.bestSingle / testDays },
     btc: { ...stats(stitched.btc, ppy), ...downside(stitched.btc), worstMonth: Math.min(...monthly.btc), months: monthly.btc },
   };
   const se = Object.fromEntries(Object.keys(summary).map((k) => [k, sharpeStandardError(stitched[k as keyof typeof summary], ppy)]));
@@ -718,7 +748,7 @@ async function main(): Promise<void> {
   for (const [k, v] of Object.entries(summary))
     console.log(
       `  ${k.padEnd(11)} sharpe ${fmt(v.sharpe)} ± ${fmt(se[k]!).trim()}  total ${pct(v.total)}  maxDd ${pct(v.maxDd)}  worstDay ${pct(v.worstDay)}  cvar5 ${pct(v.cvar5)}` +
-        `${'months' in v ? `  months ${v.months.map((x) => pct(x).trim()).join(' ')}` : ''}${'tradesPerDay' in v ? `  trades/day ${v.tradesPerDay.toFixed(1)}` : ''}`,
+        `${'fundingPnl' in v ? `  funding ${pct(v.fundingPnl)}` : ''}${'months' in v ? `  months ${v.months.map((x) => pct(x).trim()).join(' ')}` : ''}${'tradesPerDay' in v ? `  trades/day ${v.tradesPerDay.toFixed(1)}` : ''}${'turnoverPerDay' in v ? `  turnover/day ${v.turnoverPerDay.toFixed(2)}` : ''}`,
     );
   if (foldWarning) console.log(`  warning: ${foldWarning}`);
 

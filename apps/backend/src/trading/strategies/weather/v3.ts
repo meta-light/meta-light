@@ -1,4 +1,5 @@
-import type { Bucket, EventView, Order, Strategy } from '../../engine/events';
+import type { Order } from '../../engine/events';
+import type { Bucket, ForecastView, WeatherStrategy } from '../../toolkit/weather-events';
 import { predictor, type Lead } from '../../toolkit/forecast-model';
 import { confirmedFade, FittedModel } from './v2';
 import { addDays, zonedMs } from '../../utils/time';
@@ -20,34 +21,34 @@ const MODEL_LEADS: Record<string, Lead> = { '-2@12': 'd-2', '-1@12': 'd-1' };
 
 const distance = (b: Bucket, x: number): number => (x < b.lo ? b.lo - x : x > b.hi ? x - b.hi : 0);
 
-export function noSeller(name: string, rule: NoRule, model: FittedModel): Strategy {
+export function noSeller(name: string, rule: NoRule, model: FittedModel): WeatherStrategy {
   // The model and forecast are built at a lead's decision time; using them at any other entry would look ahead.
   const lead = MODEL_LEADS[`${rule.day}@${rule.hour}`];
   if ((rule.ratio != null || rule.minDist > 0) && !lead) throw new Error(`${name}: model checks need a d-2 or d-1 12:00 entry`);
   return {
     name,
-    decide(v: EventView): Order[] {
+    decide(v: ForecastView): Order<Bucket>[] {
       const t = zonedMs(addDays(v.event.date, rule.day), rule.hour, v.data.city.tz);
-      const mids = v.event.buckets.map((b) => v.mid(b, t));
+      const mids = v.event.outcomes.map((b) => v.mid(b, t));
       if (mids.every((m) => m == null)) return [];
       const fav = mids.reduce<number>((best, m, i) => ((m ?? -1) > (mids[best] ?? -1) ? i : best), 0);
       const probs = rule.ratio != null ? model.probs(v, lead!) : null;
       if (rule.ratio != null && !probs) return [];
       const x = rule.minDist > 0 ? predictor(v.data, v.event.date, lead!)?.x : undefined;
       if (rule.minDist > 0 && x == null) return [];
-      return v.event.buckets.flatMap((b, i) => {
+      return v.event.outcomes.flatMap((b, i) => {
         const m = mids[i];
         if (m == null || m < rule.lo || m > rule.hi) return [];
         if (Math.abs(i - fav) <= rule.favGap) return [];
         if (probs && probs[i]! > rule.ratio! * m) return [];
         if (x != null && distance(b, x) < rule.minDist) return [];
-        return [{ bucket: b, side: 'no' as const, t }];
+        return [{ outcome: b, side: 'no' as const, t }];
       });
     },
   };
 }
 
-export function v3Lineup(model = new FittedModel()): Strategy[] {
+export function v3Lineup(model = new FittedModel()): WeatherStrategy[] {
   const s = (name: string, r: Partial<NoRule>) => noSeller(`v3-${name}`, { ...BASE_RULE, ...r }, model);
   return [
     confirmedFade(model, 'd-2'),
@@ -73,9 +74,3 @@ export function v3Lineup(model = new FittedModel()): Strategy[] {
     ] as const).map(([n, r]) => s(`d-1@12-${n}`, { day: -1, ...r })),
   ];
 }
-
-/** The weather strategy for paper, Polymarket only: Kalshi lists too late for a d-2 entry and was flat at d-1. */
-export const v3Paper = (model = new FittedModel()): Strategy[] => [
-  noSeller('v3-d-2@6', { ...BASE_RULE, hour: 6 }, model),
-  noSeller('v3-fav-2', { ...BASE_RULE, favGap: 2 }, model),
-];

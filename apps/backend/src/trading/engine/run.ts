@@ -12,7 +12,7 @@ import { overlayOn, overlayRiskModel, parseOverlay } from './risk/overlay';
 import { RiskModelChain } from './risk/base';
 import { defaultRiskModel } from './risk/factory';
 import { AssetLeverageCap } from './risk/max-leverage';
-import { deepMerge, PARAMS } from '../config';
+import { deepMerge, PARAMS } from '../core/config';
 import { getStrategy, type StrategyEntry } from './registry';
 import { membershipMask, type Membership } from './universe';
 
@@ -42,6 +42,7 @@ export interface RunOptions {
   costs?: { commission?: CommissionScheme; slippage?: SlippageModel };
   backtester?: BacktesterOptions;
   fetchFunding?: (asset: string, startMs: number, endMs: number) => Promise<readonly FundingRate[]>;
+  fetchOpenInterest?: (asset: string, startMs: number, endMs: number) => Promise<OpenInterest>;
   /**
    * Who may be held when, from `rankUniverse`; `assets` should be its `universeAssets`. Assets then join and
    * leave mid-run instead of the start being trimmed to the latest first bar.
@@ -49,6 +50,9 @@ export interface RunOptions {
   universe?: readonly Membership[];
   maxLeverage?: Readonly<Record<string, number>>;
 }
+
+/** `[ms, open interest]` samples, oldest first. */
+export type OpenInterest = readonly (readonly [number, number])[];
 
 export interface RunResult {
   strategy: string;
@@ -70,6 +74,8 @@ export async function runStrategy(options: RunOptions): Promise<RunResult> {
   const benchmark = data.getFeature('adj_close').col(assets[0]!);
   const funding = options.fetchFunding && (await loadFunding(assets, data.dates, intervalMs(interval), options.fetchFunding));
   if (funding?.feature) data.addFeature('funding', funding.feature);
+  const oi = options.fetchOpenInterest && (await loadOpenInterest(assets, data.dates, intervalMs(interval), options.fetchOpenInterest));
+  if (oi) data.addFeature('open_interest', oi.feature);
   const backtester = new Backtester(entry.create(config), data, {
     benchmarkReturns: { index: data.dates, values: pctChange(benchmark) },
     periodsPerYear: periodsPerYear(interval, assets),
@@ -84,6 +90,7 @@ export async function runStrategy(options: RunOptions): Promise<RunResult> {
     ...assetClassWarnings(entry, assets),
     ...loaded.warnings,
     ...(funding?.warnings ?? []),
+    ...(oi?.warnings ?? []),
     ...warmupWarnings(config, data.dates.length),
   );
   return { strategy: entry.id, config, result };
@@ -139,6 +146,47 @@ function fundingFeature(funding: Frame, rates: Readonly<Record<string, readonly 
     return row.map((v, j) => (end < firstPaid[j]! ? NaN : v));
   });
   return new Frame(funding.index, funding.columns, values);
+}
+
+async function loadOpenInterest(
+  assets: readonly string[],
+  dates: readonly string[],
+  step: number,
+  fetch: NonNullable<RunOptions['fetchOpenInterest']>,
+): Promise<{ feature: Frame; warnings: string[] } | undefined> {
+  if (!dates.length) return undefined;
+  const end = toMs(dates[dates.length - 1]!) + step + 1;
+  const series: Record<string, OpenInterest> = {};
+  const warnings: string[] = [];
+  for (const asset of assets) {
+    series[asset] = await fetch(asset, toMs(dates[0]!) - 2 * step, end);
+    if (!series[asset]!.length) warnings.push(`${asset}: no open interest recorded in the window`);
+  }
+  return { feature: openInterestFeature(dates, assets, series, step), warnings };
+}
+
+/**
+ * Row t reads the last sample at or before bar t's close (t + step), so weights set on row t see nothing later.
+ * A sample older than two bars (two hours at least) reads NaN: the recorder can miss hours.
+ */
+export function openInterestFeature(
+  dates: readonly string[],
+  assets: readonly string[],
+  series: Readonly<Record<string, OpenInterest>>,
+  step: number,
+): Frame {
+  const maxAge = 2 * Math.max(step, 3_600_000);
+  const values = dates.map(() => assets.map(() => NaN));
+  assets.forEach((a, j) => {
+    const s = series[a] ?? [];
+    let k = -1;
+    dates.forEach((d, i) => {
+      const close = toMs(d) + step;
+      while (k + 1 < s.length && s[k + 1]![0] <= close) k++;
+      if (k >= 0 && close - s[k]![0] <= maxAge) values[i]![j] = s[k]![1];
+    });
+  });
+  return new Frame(dates, assets, values);
 }
 
 function overlayModel(entry: StrategyEntry, config: StrategyConfig): Pick<BacktesterOptions, 'riskModel'> {

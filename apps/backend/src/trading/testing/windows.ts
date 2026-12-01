@@ -1,4 +1,4 @@
-import { windowStats, type WindowStats } from '../backtest';
+import { windowStats, type WindowStats } from '../toolkit/backtest';
 
 export const HORIZONS = { '1d': 1, '1m': 30, '6m': 182, '1y': 365 } as const;
 export type Horizon = keyof typeof HORIZONS;

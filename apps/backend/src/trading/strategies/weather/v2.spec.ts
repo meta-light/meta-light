@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Bucket, EventView } from '../../engine/events';
+import type { Bucket, ForecastView } from '../../toolkit/weather-events';
 import { addDays } from '../../utils/time';
 import { bestFit, DEFAULT_FILTERS, DEFAULT_FIT, filteredOrders, FIT_GRID, fitProbs, type Sample } from './v2';
 
@@ -24,9 +24,9 @@ describe('strategies v2', () => {
     const b = (label: string): Bucket => ({ id: label, label, lo: 0, hi: 0, result: 0, quotes: [] });
     const buckets = [b('cheap'), b('gap'), b('ok')];
     const prices: Record<string, number> = { 'cheap|yes': 0.05, 'cheap|no': 0.95, 'gap|yes': 0.3, 'gap|no': 0.7, 'ok|yes': 0.3, 'ok|no': 0.7 };
-    const v = { event: { buckets }, price: (x: Bucket, s: string) => prices[`${x.label}|${s}`]!, feePer: () => 0 } as unknown as EventView;
+    const v = { event: { outcomes: buckets }, price: (x: Bucket, s: string) => prices[`${x.label}|${s}`]!, feePer: () => 0 } as unknown as ForecastView;
     const f = { ...DEFAULT_FILTERS, maxPerEvent: 5 };
     const orders = filteredOrders(v, 0, [0.4, 0.9, 0.45], [0.3, 0.3, 0.3], f);
-    expect(orders.map((o) => `${o.bucket.label}|${o.side}`)).toEqual(['ok|yes']);
+    expect(orders.map((o) => `${o.outcome.label}|${o.side}`)).toEqual(['ok|yes']);
   });
 });

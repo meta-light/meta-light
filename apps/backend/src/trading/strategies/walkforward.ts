@@ -1,5 +1,5 @@
 import type { StrategyConfig, WalkForwardConfig, WalkForwardMode } from '../core/types';
-import { paramsFor } from '../config';
+import { paramsFor } from '../core/config';
 import { sharpeFromNav } from '../engine/walkforward/optimization/grid';
 import { crossoverStrategy, etfConfig, rsiReversionStrategy } from './weights/templates';
 

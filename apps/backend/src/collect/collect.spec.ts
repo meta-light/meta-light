@@ -1,6 +1,6 @@
 import { insertRows, MAX_PARAMS, type Sql, upsert } from '../database/sql';
 import { recorderStatements } from '../database/recorder';
-import { sqlStore } from '../trading/store';
+import { sqlStore } from '../trading/data/store';
 import { runJobs } from './collectors';
 import { type MergeMining, saveNock } from './nock';
 
@@ -49,7 +49,7 @@ describe('insertRows', () => {
 describe('recorder schema', () => {
   it('splits into idempotent statements', () => {
     const s = recorderStatements();
-    expect(s.length).toBe(4);
+    expect(s.length).toBe(5);
     for (const q of s) expect(q).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS/);
   });
 });
@@ -107,7 +107,7 @@ describe('saveNock', () => {
 });
 
 describe('runJobs', () => {
-  it('isolates failures and logs every job', async () => {
+  it('isolates failures', async () => {
     const sql = fakeSql();
     const results = await runJobs(
       sql,
@@ -123,8 +123,6 @@ describe('runJobs', () => {
       ['good', true, 3, undefined],
       ['bad', false, 0, 'boom'],
     ]);
-    const log = sql.calls.at(-1)!;
-    expect(log.query).toMatch(/^INSERT INTO collector_runs/);
-    expect(log.params.filter((_, i) => i % 6 !== 4)).toEqual(['good', 5000, 1, 3, null, 'bad', 5000, 0, 0, 'boom']);
+    expect(sql.calls).toHaveLength(0);
   });
 });

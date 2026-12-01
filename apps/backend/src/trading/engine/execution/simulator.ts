@@ -97,6 +97,8 @@ export interface SimulatorInputs {
   low: Frame;
   volume?: Frame;
   funding?: Frame;
+  /** Cross-margin liquidation, the order-path twin of `engine/risk/liquidation.ts`. */
+  liquidation?: { maintenance: (instrument: string) => number };
   onBar: BarCallback;
   onFill?: FillCallback;
 }
@@ -126,6 +128,9 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
   readonly ledger: LedgerLike<Snapshot, Result>;
   readonly preTradeRisk: PreTradeCheck<Snapshot>;
   currentNav: number;
+  liquidatedAt: string | null = null;
+  /** Funding paid per bar of the last run, in currency (negative: received). */
+  fundingPaid: number[] = [];
   private currentPrices: Record<string, number> = {};
   private riskPrices: Record<string, number> = {};
   private externalPreSubmit: FillEngine['preSubmitCheck'];
@@ -150,12 +155,17 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
     low,
     volume,
     funding,
+    liquidation,
     onBar,
     onFill,
   }: SimulatorInputs): Result {
     const engine = this.fillEngine;
     engine.reset();
     this.ledger.reset();
+    this.currentNav = this.ledger.initialCash;
+    this.liquidatedAt = null;
+    this.fundingPaid = [];
+    let prevClose: Record<string, number> | null = null;
     const instruments = [...close.columns];
     const dates = close.index;
     this.ledger.prepareHistory(dates);
@@ -203,6 +213,15 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
             engine.fillAt === 'open' ? bar.open : bar.close;
         }
 
+        const prevNav = this.currentNav;
+        if (liquidation && prevClose && this.liquidatedAt === null) {
+          for (const fill of this.liquidate(date, bars, prevClose, liquidation.maintenance)) {
+            engine.bookFill(fill);
+            const accounting = this.ledger.applyFill(fill);
+            onFill?.(fill, accounting.tradeNotional);
+          }
+        }
+
         for (const instrument of instruments) {
           for (const fill of engine.processBar(instrument, bars[instrument]!)) {
             const accounting = this.ledger.applyFill(fill);
@@ -213,8 +232,8 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
         const marked = this.ledger.markToMarket(this.currentPrices);
         let nav = marked[0];
         const positionValues = marked[1];
+        let paid = 0;
         if (fundingV) {
-          let paid = 0;
           instruments.forEach((instrument, col) => {
             const rate = fundingV[row]![col]!;
             if (Number.isFinite(rate)) paid += positionValues[instrument]! * rate;
@@ -222,6 +241,15 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
           if (paid) {
             this.ledger.adjustCash(-paid);
             nav -= paid;
+          }
+        }
+        this.fundingPaid.push(paid);
+        if (this.liquidatedAt === date) {
+          // As in the weights path, a gap past bankruptcy keeps a sliver of NAV; read it as -100%.
+          const floor = Math.max(prevNav, 0) * 1e-9;
+          if (!(nav > floor)) {
+            this.ledger.adjustCash(floor - nav);
+            nav = floor;
           }
         }
         this.currentNav = nav;
@@ -234,6 +262,7 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
           positionValues,
           prices: this.currentPrices,
         });
+        prevClose = { ...this.currentPrices };
       });
     } finally {
       engine.preSubmitCheck = prevSubmit;
@@ -245,6 +274,57 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
       this.externalPreFill = undefined;
     }
     return this.ledger.result();
+  }
+
+  /**
+   * Holdings from the last close are marked at their worst intrabar price (longs at the low, shorts at the high,
+   * all at once). If that leaves equity at or below the summed maintenance margin, every position closes at the
+   * point on that path where equity meets it, or at the open when the bar gaps through, with no commission.
+   * Pending orders are cancelled and new ones rejected for the rest of the run. Fills inside the bar are not seen.
+   */
+  private liquidate(
+    date: string,
+    bars: Readonly<Record<string, BarData>>,
+    prevClose: Readonly<Record<string, number>>,
+    maintenance: (instrument: string) => number,
+  ): Fill[] {
+    const held = Object.entries(this.ledger.positions).filter(([inst, q]) => q && Number.isFinite(prevClose[inst]));
+    if (!held.length) return [];
+    const value = (inst: string, q: number, p: number) => this.ledger.contractSpec(inst).notional(q, p);
+    const priced = (pick: (b: BarData, q: number) => number) =>
+      held.map(([inst, q]) => {
+        const p = pick(bars[inst]!, q);
+        return Number.isFinite(p) ? p : prevClose[inst]!;
+      });
+    const worst = priced((b, q) => (q > 0 ? b.low : b.high));
+    const open = priced((b) => b.open);
+    const pnl = (prices: number[]) =>
+      held.reduce((s, [inst, q], k) => s + value(inst, q, prices[k]!) - value(inst, q, prevClose[inst]!), 0);
+    const maint = held.reduce((s, [inst, q]) => s + Math.abs(value(inst, q, prevClose[inst]!)) * maintenance(inst), 0);
+    const equity = this.currentNav;
+    const worstPnl = pnl(worst);
+    if (equity + worstPnl > maint) return [];
+    const exit =
+      equity + pnl(open) <= maint
+        ? open
+        : held.map(([inst], k) => {
+            const p0 = prevClose[inst]!;
+            return p0 + ((equity - maint) / -worstPnl) * (worst[k]! - p0);
+          });
+    this.liquidatedAt = date;
+    this.fillEngine.cancelAll();
+    return held.map(([inst, q], k) => ({
+      orderId: `liquidation:${date}:${inst}`,
+      instrument: inst,
+      side: q > 0 ? 'sell' : 'buy',
+      quantity: Math.abs(q),
+      fillPrice: exit[k]!,
+      slippage: 0,
+      commission: 0,
+      timestamp: date,
+      remainingQty: 0,
+      orderStatus: 'filled',
+    }));
   }
 
   private context(
@@ -261,6 +341,7 @@ export class ExecutionSimulator<Snapshot = unknown, Result = unknown> {
   }
 
   private preSubmitRejectionReason(order: ExecOrder): string | null {
+    if (this.liquidatedAt !== null) return `liquidated on ${this.liquidatedAt}`;
     const external = this.externalPreSubmit?.(order);
     if (external) return String(external);
     const decision = this.preTradeRisk.evaluate(

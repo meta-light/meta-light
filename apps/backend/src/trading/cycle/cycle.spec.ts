@@ -5,7 +5,7 @@ import { MaRegimeGate } from '../engine/risk/ma-regime';
 import { snapshot } from './cli';
 import { daysSinceHigh, holdUntil, puellMultiple, rollingCorr } from './indicators';
 import { createFetchSeries, m2FromCsv } from './series';
-import type { KvStore } from '../store';
+import type { KvStore } from '../data/store';
 
 const DAY = 86_400_000;
 const day = (i: number, from = '2020-01-01'): string =>

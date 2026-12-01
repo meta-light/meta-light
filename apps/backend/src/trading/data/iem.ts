@@ -1,4 +1,4 @@
-import { cachedJson } from '../store';
+import { cachedJson } from './store';
 import { getJsonText, getText } from './interval';
 import { rateLimiter } from '../utils/async';
 import { isoDate, localDate, monthEnd, monthsBetween } from '../utils/time';

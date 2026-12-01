@@ -1,7 +1,7 @@
 import { type Bar, type StrategyConfig } from '../../core/types';
 import { OrdersStrategy } from '../../core/strategy';
 import { round2 } from '../../core/indicators';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 import { bps, orderConfig, PER_SHARE, sellMarket, windowExtreme } from './templates';
 
 export interface BreakoutOrderParams {

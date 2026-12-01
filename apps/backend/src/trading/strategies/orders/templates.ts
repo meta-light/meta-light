@@ -1,7 +1,7 @@
 import { type Bar, type Order, type OrderSide, type StrategyConfig } from '../../core/types';
 import { type Frame, isNum } from '../../core/frame';
 import { round2 } from '../../core/indicators';
-import type { Entry, Protect } from '../../config';
+import type { Entry, Protect } from '../../core/config';
 
 export const PER_SHARE: StrategyConfig['commission'] = {
   type: 'per_share',

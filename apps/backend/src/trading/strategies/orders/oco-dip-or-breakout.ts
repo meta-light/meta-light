@@ -1,7 +1,7 @@
 import { type Bar, type StrategyConfig } from '../../core/types';
 import { compactDate, round2 } from '../../core/indicators';
 import { OrdersStrategy } from '../../core/strategy';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 
 export const config: StrategyConfig = {
   strategyName: 'OCODipOrBreakout',

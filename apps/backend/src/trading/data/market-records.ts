@@ -1,5 +1,6 @@
 import type { Venue } from './stations';
-import type { Bucket, MarketEvent, Quote } from '../engine/events';
+import type { Quote } from '../engine/events';
+import type { Bucket, WeatherEvent } from '../toolkit/weather-events';
 
 export interface BucketRow {
   id: string;
@@ -35,7 +36,7 @@ export interface SnapshotRow {
   quotes: string;
 }
 
-export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): MarketEvent | null {
+export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): WeatherEvent | null {
   if (!e.results) return null;
   const results = JSON.parse(e.results) as Record<string, 0 | 1>;
   const quotes = new Map<string, Quote[]>();
@@ -62,10 +63,10 @@ export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): M
   if (buckets.length < 2 || buckets.filter((b) => b.result === 1).length !== 1) return null;
   return {
     venue: e.venue,
-    cityId: e.city,
+    market: e.city,
     date: e.date,
     closeMs: e.close_ms,
-    buckets: buckets.sort((a, b) => a.lo - b.lo),
+    outcomes: buckets.sort((a, b) => a.lo - b.lo),
     fee: { venue: e.venue, rate: e.fee },
     settledHigh: e.settled_high,
   };

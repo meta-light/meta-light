@@ -1,5 +1,6 @@
-import type { Venue } from '../data/stations';
-import { bucketProbs, decisionMs, predictor, residuals, type CityData, type Lead, type ModelParams } from '../toolkit/forecast-model';
+import { VENUE_SPECS, type Venue } from '../data/venues';
+
+export { kalshiFee, polymarketFee } from '../data/venues';
 
 export type Side = 'yes' | 'no';
 
@@ -11,14 +12,8 @@ export interface FillParams {
 
 export const DEFAULT_FILL: FillParams = { stake: 10, maxStaleMs: 6 * 3_600_000, halfSpread: 0.01 };
 
-export const kalshiFee = (contracts: number, price: number): number =>
-  Math.ceil(0.07 * contracts * price * (1 - price) * 100 - 1e-9) / 100;
-
-export const polymarketFee = (contracts: number, price: number, rate: number): number =>
-  contracts * rate * price * (1 - price);
-
 export function fee(model: FeeModel, contracts: number, price: number): number {
-  return model.venue === 'kalshi' ? kalshiFee(contracts, price) : polymarketFee(contracts, price, model.rate);
+  return VENUE_SPECS[model.venue].fee(contracts, price, model.rate);
 }
 
 export function quoteAt(quotes: readonly Quote[], t: number, maxStaleMs: number): Quote | null {
@@ -35,7 +30,7 @@ export function quoteAt(quotes: readonly Quote[], t: number, maxStaleMs: number)
 
 export function buyPrice(q: Quote | null, side: Side, venue: Venue, halfSpread: number): number | null {
   if (!q) return null;
-  const hs = venue === 'polymarket' ? halfSpread : 0;
+  const hs = VENUE_SPECS[venue].crossesSpread ? halfSpread : 0;
   const p = side === 'yes' ? (q.ask == null ? null : q.ask + hs) : q.bid == null ? null : 1 - (q.bid - hs);
   if (p == null || p <= 0.01 || p >= 0.99) return null;
   return Math.round(p * 1000) / 1000;
@@ -47,8 +42,8 @@ export function midAt(quotes: readonly Quote[], t: number, maxStaleMs: number): 
   return ((q.bid ?? 0) + (q.ask ?? 1)) / 2;
 }
 
-export interface Order {
-  bucket: Bucket;
+export interface Order<O extends Outcome = Outcome> {
+  outcome: O;
   side: Side;
   t: number;
   edge?: number;
@@ -57,9 +52,9 @@ export interface Order {
 export interface Trade {
   strategy: string;
   venue: Venue;
-  cityId: string;
+  market: string;
   date: string;
-  bucket: string;
+  outcome: string;
   side: Side;
   t: number;
   price: number;
@@ -71,18 +66,18 @@ export interface Trade {
 }
 
 export function fill(strategy: string, ev: MarketEvent, o: Order, p: FillParams): Trade | null {
-  const price = buyPrice(quoteAt(o.bucket.quotes, o.t, p.maxStaleMs), o.side, ev.venue, p.halfSpread);
+  const price = buyPrice(quoteAt(o.outcome.quotes, o.t, p.maxStaleMs), o.side, ev.venue, p.halfSpread);
   if (price == null || o.t >= ev.closeMs) return null;
-  const contracts = ev.venue === 'kalshi' ? Math.max(1, Math.floor(p.stake / price)) : p.stake / price;
+  const contracts = VENUE_SPECS[ev.venue].contracts(p.stake, price);
   const f = fee(ev.fee, contracts, price);
-  const won = (o.side === 'yes') === (o.bucket.result === 1);
+  const won = (o.side === 'yes') === (o.outcome.result === 1);
   const pnl = (won ? contracts : 0) - contracts * price - f;
   return {
     strategy,
     venue: ev.venue,
-    cityId: ev.cityId,
+    market: ev.market,
     date: ev.date,
-    bucket: o.bucket.label,
+    outcome: o.outcome.label,
     side: o.side,
     t: o.t,
     price,
@@ -94,49 +89,30 @@ export function fill(strategy: string, ev: MarketEvent, o: Order, p: FillParams)
   };
 }
 
-export class EventView {
-  private probsMemo = new Map<Lead, number[] | null>();
+/** What a strategy sees of one event: executable prices, mids and fees. Models extend it with their own views. */
+export class EventView<E extends MarketEvent = MarketEvent> {
   constructor(
-    readonly event: MarketEvent,
-    readonly data: CityData,
-    readonly model: ModelParams,
+    readonly event: E,
     readonly fills: FillParams,
-    private readonly residualMemo: Map<string, number | null>,
   ) {}
 
-  decision(lead: Lead): number {
-    return decisionMs(this.data.city, this.event.date, lead);
+  price(o: Outcome, side: Side, t: number): number | null {
+    return buyPrice(quoteAt(o.quotes, t, this.fills.maxStaleMs), side, this.event.venue, this.fills.halfSpread);
   }
 
-  probs(lead: Lead): number[] | null {
-    if (!this.probsMemo.has(lead)) {
-      const pred = predictor(this.data, this.event.date, lead);
-      const res = pred ? residuals(this.data, this.event.date, lead, this.model, this.residualMemo) : [];
-      this.probsMemo.set(
-        lead,
-        pred && res.length >= this.model.minResiduals ? bucketProbs(this.event.buckets, pred, res, this.model.bandwidth) : null,
-      );
-    }
-    return this.probsMemo.get(lead)!;
-  }
-
-  price(b: Bucket, side: Side, t: number): number | null {
-    return buyPrice(quoteAt(b.quotes, t, this.fills.maxStaleMs), side, this.event.venue, this.fills.halfSpread);
-  }
-
-  mid(b: Bucket, t: number): number | null {
-    return midAt(b.quotes, t, this.fills.maxStaleMs);
+  mid(o: Outcome, t: number): number | null {
+    return midAt(o.quotes, t, this.fills.maxStaleMs);
   }
 
   feePer(price: number): number {
-    const c = this.event.venue === 'kalshi' ? Math.max(1, Math.floor(this.fills.stake / price)) : this.fills.stake / price;
+    const c = VENUE_SPECS[this.event.venue].contracts(this.fills.stake, price);
     return fee(this.event.fee, c, price) / c;
   }
 }
 
-export interface Strategy {
+export interface Strategy<V extends EventView<any> = EventView> {
   name: string;
-  decide(view: EventView): Order[];
+  decide(view: V): Order<V['event']['outcomes'][number]>[];
 }
 
 export interface Stats {
@@ -179,48 +155,16 @@ export function stats(trades: readonly Trade[]): Stats {
   };
 }
 
-export interface BrierRow {
-  venue: Venue;
-  cityId: string;
-  lead: Lead;
-  events: number;
-  model: number;
-  market: number;
-}
-
-export function brier(views: readonly EventView[], lead: Lead): Omit<BrierRow, 'venue' | 'cityId'> {
-  let model = 0;
-  let market = 0;
-  let n = 0;
-  for (const v of views) {
-    const probs = v.probs(lead);
-    if (!probs) continue;
-    const t = v.decision(lead);
-    const mids = v.event.buckets.map((b) => v.mid(b, t));
-    if (mids.some((m) => m == null)) continue;
-    const sum = mids.reduce<number>((a, m) => a + m!, 0);
-    if (sum <= 0) continue;
-    v.event.buckets.forEach((b, i) => {
-      model += (probs[i]! - b.result) ** 2;
-      market += (mids[i]! / sum - b.result) ** 2;
-    });
-    n++;
-  }
-  const r = (x: number) => Math.round(x * 10000) / 10000;
-  return { lead, events: n, model: n ? r(model / n) : 0, market: n ? r(market / n) : 0 };
-}
-
 export interface Quote {
   t: number;
   bid: number | null;
   ask: number | null;
 }
 
-export interface Bucket {
+/** One way the event can resolve; exactly one outcome of an event has `result` 1. */
+export interface Outcome {
   id: string;
   label: string;
-  lo: number;
-  hi: number;
   result: 0 | 1;
   quotes: Quote[];
 }
@@ -230,12 +174,12 @@ export interface FeeModel {
   rate: number;
 }
 
-export interface MarketEvent {
+/** `market` names the series the event belongs to (a city for weather); `date` is the day it settles on. */
+export interface MarketEvent<O extends Outcome = Outcome> {
   venue: Venue;
-  cityId: string;
+  market: string;
   date: string;
   closeMs: number;
-  buckets: Bucket[];
+  outcomes: O[];
   fee: FeeModel;
-  settledHigh: number | null;
 }

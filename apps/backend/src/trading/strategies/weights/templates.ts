@@ -2,7 +2,7 @@ import { equalWeightSigned, type Frame, isNum } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
 import { ema, rsi, sma } from '../../engine/data';
-import { type MaFn, type Mode, PARAMS, paramsFor } from '../../config';
+import { type MaFn, type Mode, PARAMS, paramsFor } from '../../core/config';
 
 export interface CrossoverParams {
   fn: MaFn;

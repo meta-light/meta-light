@@ -1,31 +1,50 @@
-import { insertRows, type Sql, upsert } from '../database/sql';
-import { finite, isoDay, STAT_COLS, STAT_KEYS } from './paper';
-import { CITIES, type Venue } from './data/stations';
-import { stats, type FillParams, type Stats, type Trade } from './engine/events';
-import { kalshiEvents } from './data/kalshi';
-import { DEFAULT_MODEL } from './toolkit/forecast-model';
-import { polymarketEvents } from './data/polymarket';
-import { backtest, cityData } from './engine/event-run';
-import { v3Paper } from './strategies/weather/v3';
-import { addDays } from './utils/time';
+import { insertRows, upsert } from '../../database/sql';
+import { enabled } from '../../env';
+import { type DomainResult, finite, type PaperContext, type PaperDomain } from './paper';
+import { CITIES, type Venue } from '../data/stations';
+import { stats, type FillParams, type Stats, type Trade } from './events';
+import { kalshiEvents } from '../data/kalshi';
+import { DEFAULT_MODEL } from '../toolkit/forecast-model';
+import { polymarketEvents } from '../data/polymarket';
+import { backtest, cityData } from './event-run';
+import { v3Lineup } from '../strategies/weather/v3';
+import type { WeatherStrategy } from '../toolkit/weather-events';
+import { addDays } from '../utils/time';
 
 const WEATHER_WARMUP_DAYS = 120;
 const PAPER_FILLS: FillParams = { stake: 10, maxStaleMs: 3_600_000, halfSpread: 0 };
+
+/** Polymarket only: Kalshi lists too late for a d-2 entry and was flat at d-1 (plan.md, Weather v3). */
+export const WEATHER_PAPER = ['v3-d-2@6', 'v3-fav-2'];
 
 export interface WeatherPaperReport {
   events: number;
   trades: number;
   strategies: number;
+  skipped: { strategy: string; reason: string }[];
   warnings: string[];
+}
+
+export const weatherDomain: PaperDomain<WeatherPaperReport> = {
+  id: 'weather',
+  enabled: () => enabled('ENABLE_PAPER_WEATHER'),
+  run: paperWeather,
+};
+
+/** Paper strategies by id from the v3 lineup, sharing one model as the lineup does. */
+export function weatherStrategies(ids: readonly string[]): { strategies: WeatherStrategy[]; skipped: { strategy: string; reason: string }[] } {
+  const lineup = new Map(v3Lineup().map((s) => [s.name, s]));
+  const strategies = ids.flatMap((id) => lineup.get(id) ?? []);
+  const skipped = ids.filter((id) => !lineup.has(id)).map((strategy) => ({ strategy, reason: 'not in the v3 lineup' }));
+  return { strategies, skipped };
 }
 
 // One city at a time: holding every city's quotes, forecasts and observations at once ran the
 // lite container out of memory. Model state is keyed by venue and city, so splitting changes nothing.
-export async function paperWeather(sql: Sql, start: string, now: number, log: (msg: string) => void): Promise<WeatherPaperReport> {
-  const today = isoDay(now);
+async function paperWeather({ sql, start, day: today, now, log }: PaperContext): Promise<DomainResult<WeatherPaperReport>> {
   const warmFrom = addDays(start, -WEATHER_WARMUP_DAYS);
   const warnings: string[] = [];
-  const strategies = v3Paper();
+  const { strategies, skipped } = weatherStrategies(WEATHER_PAPER);
   const trades: Trade[] = [];
   let paperEvents = 0;
   for (const city of CITIES) {
@@ -51,7 +70,7 @@ export async function paperWeather(sql: Sql, start: string, now: number, log: (m
     sql,
     'paper_weather_trades',
     TRADE_COLS,
-    trades.map((t) => [t.strategy, t.venue, t.cityId, t.date, t.bucket, t.side, t.t, t.price, t.contracts, t.fee, t.pnl, t.won ? 1 : 0]),
+    trades.map((t) => [t.strategy, t.venue, t.market, t.date, t.outcome, t.side, t.t, t.price, t.contracts, t.fee, t.pnl, t.won ? 1 : 0]),
     upsert(['strategy', 'venue', 'bucket', 'side', 't'], TRADE_COLS),
   );
 
@@ -60,12 +79,11 @@ export async function paperWeather(sql: Sql, start: string, now: number, log: (m
     const mine = trades.filter((t) => t.strategy === s.name);
     const scopes = new Map<string, Trade[]>([['all', mine]]);
     for (const t of mine) {
-      for (const key of [t.venue, `${t.venue}:${t.cityId}`]) scopes.set(key, [...(scopes.get(key) ?? []), t]);
+      for (const key of [t.venue, `${t.venue}:${t.market}`]) scopes.set(key, [...(scopes.get(key) ?? []), t]);
     }
     for (const [scope, ts] of scopes) rows.push(weatherStatsRow(s.name, scope, today, start, stats(ts), now));
   }
-  await insertRows(sql, 'paper_stats', STAT_COLS, rows, upsert(STAT_KEYS, STAT_COLS));
-  return { events: paperEvents, trades: trades.length, strategies: strategies.length, warnings };
+  return { report: { events: paperEvents, trades: trades.length, strategies: strategies.length, skipped, warnings }, stats: rows };
 }
 
 const TRADE_COLS = ['strategy', 'venue', 'city', 'date', 'bucket', 'side', 't', 'price', 'contracts', 'fee', 'pnl', 'won'] as const;

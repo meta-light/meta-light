@@ -1,4 +1,4 @@
-import { cachedJson } from '../store';
+import { cachedJson } from './store';
 import { getJsonText } from './interval';
 import { rateLimiter } from '../utils/async';
 import type { Station } from './stations';

@@ -55,6 +55,12 @@ function assetsFor(entry: StrategyEntry): string[] {
 const fetchSeries = async (): Promise<SeriesPoint[]> =>
   syntheticBars(7).map((b, i) => [b.timestamp, 0.5 + (i % 50) / 10]);
 
+const syntheticOpenInterest = async (_asset: string, from: number, to: number): Promise<[number, number][]> => {
+  const out: [number, number][] = [];
+  for (let t = from; t < to; t += 3_600_000) out.push([t, 1e6 * (1 + 0.1 * Math.sin(t / 36e6))]);
+  return out;
+};
+
 const syntheticFunding = async (asset: string, from: number, to: number): Promise<FundingRate[]> => {
   const out: FundingRate[] = [];
   const tilt = asset.length % 5;
@@ -69,10 +75,10 @@ function barsFor(assets: string[]): Record<string, DataBar[]> {
 describe('registry', () => {
   it('lists every weights and orders template once', () => {
     const ids = [...REGISTRY.keys()];
-    expect(ids).toHaveLength(61);
+    expect(ids).toHaveLength(66);
     expect(
       ids.filter((id) => REGISTRY.get(id)!.mode === 'weights'),
-    ).toHaveLength(41);
+    ).toHaveLength(45);
     for (const id of [
       'sma-crossover',
       'signal-confluence',
@@ -104,7 +110,8 @@ describe('runStrategy on synthetic bars', () => {
       capital: 50_000,
       bars: barsFor(assets),
       fetchSeries,
-      ...(id === 'funding-carry' && { fetchFunding: syntheticFunding }),
+      ...(entry.needsFunding && { fetchFunding: syntheticFunding }),
+      ...(entry.needsOpenInterest && { fetchOpenInterest: syntheticOpenInterest }),
     });
 
     expect(config.instruments).toEqual(assets);
@@ -291,7 +298,7 @@ describe('perp funding', () => {
 
   it('charges a long and credits a short on the prior bar weights and NAV', () => {
     const index = ['t0', 't1'];
-    const { totalCost, transactionCosts } = new FundingCostModel(
+    const { totalCost, transactionCosts, funding } = new FundingCostModel(
       new FixedBpsWeightCostModel(0),
       new Frame(index, ['A', 'B'], [[0, 0], [0.001, 0.001]]),
     ).compute({
@@ -303,6 +310,7 @@ describe('perp funding', () => {
     expect(transactionCosts.values[1]![0]).toBeCloseTo(1);
     expect(transactionCosts.values[1]![1]).toBeCloseTo(-0.5);
     expect(totalCost).toEqual([0, 0.5]);
+    expect(funding).toEqual([0, 0.5]);
   });
 
   it('lets a funding credit raise NAV', () => {
@@ -397,10 +405,15 @@ describe('perp funding', () => {
           return out;
         } }),
       });
-    const [base, paid] = await Promise.all([run(0), run(0.0001)]);
+    const [base, paid, credited] = await Promise.all([run(0), run(0.0001), run(-0.0001)]);
     const long = base.result.positions.values.some((r) => r[0]! > 0);
     expect(long, 'took a long').toBe(true);
     expect(paid.result.nav.at(-1)!).toBeLessThan(base.result.nav.at(-1)!);
+    const sum = (x: number[]) => x.reduce((a, b) => a + b, 0);
+    expect(base.result.funding.every((f) => f === 0)).toBe(true);
+    expect(sum(paid.result.funding)).toBeGreaterThan(0);
+    expect(sum(credited.result.funding)).toBeLessThan(0);
+    expect(credited.result.transactionCosts.every((c) => c >= 0), 'a credit stays out of costs').toBe(true);
     expect(paid.result.warnings.some((w) => w.includes('funding'))).toBe(false);
   });
 });

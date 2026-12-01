@@ -1,7 +1,7 @@
 import { restSql } from '../database/client';
 import { ensureRecorder } from '../database/recorder';
-import { runPaper } from '../trading/paper';
-import { setStore, sqlStore } from '../trading/store';
+import { runPaper } from '../trading/engine/paper';
+import { prodStore, setStore } from '../trading/data/store';
 import { DAILY_JOBS, FAST_JOBS, HOURLY_JOBS, type Job, runJobs } from './collectors';
 
 async function main(): Promise<void> {
@@ -9,7 +9,7 @@ async function main(): Promise<void> {
   const sql = restSql();
   await ensureRecorder(sql);
   if (cmd === 'paper') {
-    setStore(sqlStore(sql));
+    setStore(prodStore(sql));
     const report = await runPaper(sql, Date.now(), (m) => console.log(m));
     console.log(JSON.stringify(report, null, 2));
     return;
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   const groups: Record<string, Record<string, Job>> = { fast: FAST_JOBS, hourly: HOURLY_JOBS, daily: DAILY_JOBS };
   const jobs = groups[cmd] ?? { ...FAST_JOBS, ...HOURLY_JOBS, ...DAILY_JOBS };
   for (const r of await runJobs(sql, jobs)) {
-    console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.job.padEnd(20)} ${String(r.rows).padStart(5)} rows ${String(r.ms).padStart(6)}ms ${r.error ?? ''}`);
+    (r.ok ? console.log : console.error)(`${r.ok ? 'ok  ' : 'FAIL'} ${r.job.padEnd(20)} ${String(r.rows).padStart(5)} rows ${String(r.ms).padStart(6)}ms ${r.error ?? ''}`);
   }
 }
 

@@ -1,6 +1,7 @@
 import { intervalMs, requestOk, type Row, sleep, USER_AGENT } from './interval';
-import { getStore, type KvStore } from '../store';
+import { getStore, type KvStore } from './store';
 import { monthsBetween } from './cache';
+import { liveUniverse, type MetaAndAssetCtxs, perpContexts } from './hyperliquid-ctx';
 
 const INFO = 'https://api.hyperliquid.xyz/info';
 const CANDLE_CAP = 5000;
@@ -359,4 +360,9 @@ export async function hyperliquidDailyBars(now = Date.now()): Promise<Record<str
     if (rows.length) out[`${pair.base}-USD`] = rows;
   }
   return out;
+}
+
+/** One request, in place of a daily candle pull per perp, for the paper run's universe. */
+export async function hyperliquidLiveUniverse(top: number, exclude: readonly string[] = []): Promise<string[]> {
+  return liveUniverse(perpContexts(await postInfo<MetaAndAssetCtxs>({ type: 'metaAndAssetCtxs' })), top, exclude);
 }

@@ -11,7 +11,7 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Frame } from '../core/frame';
-import { PARAMS } from '../config';
+import { PARAMS } from '../core/config';
 import { membershipMask } from '../engine/universe';
 import { computeCompositeMetrics } from '../engine/walkforward/sharpe';
 import { hyperliquidRun, INTERVAL } from './hyperliquid-run';

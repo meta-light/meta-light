@@ -1,7 +1,7 @@
 import { equalWeightSigned, Frame } from '../core/frame';
 import { type StrategyConfig } from '../core/types';
 import { WeightsStrategy } from '../core/strategy';
-import { deepMerge, type Mode, PARAMS } from '../config';
+import { deepMerge, type Mode, PARAMS } from '../core/config';
 import type { StrategyEntry } from '../engine/registry';
 
 /**

@@ -2,7 +2,7 @@ import { averageTrueRange } from '../../core/indicators';
 import { type Bar, type StrategyConfig } from '../../core/types';
 import { type Frame } from '../../core/frame';
 import { OrdersStrategy } from '../../core/strategy';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 import { windowExtreme } from './templates';
 
 const positiveFinite = (v: number): boolean => Number.isFinite(v) && v > 0;

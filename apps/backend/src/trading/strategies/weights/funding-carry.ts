@@ -1,7 +1,7 @@
 import { Frame, isNum } from '../../core/frame';
 import { type StrategyConfig } from '../../core/types';
 import { WeightsStrategy } from '../../core/strategy';
-import { paramsFor } from '../../config';
+import { paramsFor } from '../../core/config';
 import { toMs } from '../../engine/metrics/series';
 import { longShortWeights } from './portfolio';
 

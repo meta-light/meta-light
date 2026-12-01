@@ -66,6 +66,8 @@ export interface BacktestResult {
   weights: Frame;
   positions: Frame;
   transactionCosts: number[];
+  /** Perp funding paid per bar, in currency (negative: received); not part of `transactionCosts`. */
+  funding: number[];
   rebalanceFlags: boolean[];
   stats: Record<string, unknown>;
   ledger: LedgerResult;
@@ -206,6 +208,8 @@ interface PathResult {
   weights: Frame;
   positions: Frame;
   transactionCosts: number[];
+  /** Perp funding paid per bar, in currency (negative: received); not part of `transactionCosts`. */
+  funding: number[];
   rebalanceFlags: boolean[];
   stats: Record<string, unknown>;
   ledger: LedgerResult;
@@ -488,6 +492,7 @@ export class Backtester {
   private ordersPathResult(
     result: LedgerResult,
     fillEngine: FillEngine,
+    funding: number[],
     extra: Pick<PathResult, 'rebalanceFlags' | 'stats'>,
   ): PathResult {
     const nav = result.nav;
@@ -504,6 +509,7 @@ export class Backtester {
       weights: result.exposureWeights,
       positions: result.positions,
       transactionCosts: this.costsFromFills(fills),
+      funding,
       ledger: result,
       fills,
       ...extra,
@@ -566,12 +572,14 @@ export class Backtester {
       built.costBreakdown.transactionCosts,
     );
     const ledger = built.ledger;
+    const funding = built.costBreakdown.funding ?? built.costBreakdown.totalCost.map(() => 0);
     return {
       nav: ledger.nav,
       returns: ledger.returns,
       weights: ledger.weights,
       positions: ledger.positions,
-      transactionCosts: built.costBreakdown.totalCost.slice(),
+      transactionCosts: built.costBreakdown.totalCost.map((c, i) => c - funding[i]!),
+      funding,
       rebalanceFlags,
       stats: { ...reb.stats },
       ledger,
@@ -637,6 +645,7 @@ export class Backtester {
     const result = simulator.run({
       ...this.simulatorFrames(),
       ...(this.options.funding && { funding: this.options.funding }),
+      ...(this.options.liquidation && { liquidation: this.options.liquidation }),
       onBar: (date, bars, positions, nav) => {
         row = rows.get(date) ?? -1;
         strategy.computeOrders(
@@ -654,7 +663,8 @@ export class Backtester {
       },
       onFill: (fill, notional) => this.recordFill(fill, notional),
     });
-    return this.ordersPathResult(result, fillEngine, {
+    if (simulator.liquidatedAt !== null) this.warnings.push(`liquidated on ${simulator.liquidatedAt}; flat after`);
+    return this.ordersPathResult(result, fillEngine, simulator.fundingPaid, {
       rebalanceFlags: new Array<boolean>(this.dates.length).fill(false),
       stats: {},
     });
@@ -684,6 +694,7 @@ export class Backtester {
     const result = simulator.run({
       ...this.simulatorFrames(),
       ...(this.options.funding && { funding: this.options.funding }),
+      ...(this.options.liquidation && { liquidation: this.options.liquidation }),
       onBar: (date, bars, positions, nav) => {
         executor.onBar(date, bars, positions, nav);
       },
@@ -692,7 +703,8 @@ export class Backtester {
         this.recordFill(fill, notional);
       },
     });
-    return this.ordersPathResult(result, fillEngine, {
+    if (simulator.liquidatedAt !== null) this.warnings.push(`liquidated on ${simulator.liquidatedAt}; flat after`);
+    return this.ordersPathResult(result, fillEngine, simulator.fundingPaid, {
       rebalanceFlags: planner.plannedExecutionFlags.slice(),
       stats: {
         ...planner.stats,

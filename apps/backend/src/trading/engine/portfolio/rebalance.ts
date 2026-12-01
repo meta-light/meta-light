@@ -154,6 +154,13 @@ export function perAssetDrift(
   });
 }
 
+/** Keeps a drifted weight while it is on the target's side and within `band` (relative) of it; otherwise trades to target. */
+export function bandHold(drifted: number, target: number, band: number): number {
+  return target !== 0 && Math.sign(drifted) === Math.sign(target) && Math.abs(drifted - target) <= band * Math.abs(target)
+    ? drifted
+    : target;
+}
+
 export function renormalizeTradedSleeve(
   newW: number[],
   targetW: readonly number[],

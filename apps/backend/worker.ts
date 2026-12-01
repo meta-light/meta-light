@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { DAILY_JOBS, FAST_JOBS, HOURLY_JOBS, runJobs } from './src/collect/collectors';
 import { ensureRecorder } from './src/database/recorder';
 import type { Sql } from './src/database/sql';
+import { paperMonitor } from './src/paper/monitor';
 
 const PORT = 3000;
 const SLEEP_AFTER_MS = 60_000;
@@ -84,7 +85,13 @@ export class BackendContainer extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (new URL(request.url).pathname.startsWith('/internal/')) return new Response('Not found', { status: 404 });
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/internal/')) return new Response('Not found', { status: 404 });
+    if (path === '/paper' && request.method === 'GET') {
+      const sql = d1Sql(env.DB);
+      await ensureRecorder(sql);
+      return Response.json(await paperMonitor(sql), { headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
     return env.BACKEND.getByName('backend').fetch(request);
   },
 

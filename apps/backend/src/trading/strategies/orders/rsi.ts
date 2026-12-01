@@ -2,7 +2,7 @@ import { type Bar, type StrategyConfig } from '../../core/types';
 import { OrdersStrategy } from '../../core/strategy';
 import { round2 } from '../../core/indicators';
 import { rsi } from '../../engine/data';
-import { type Entry, type Mode, paramsFor, type Protect } from '../../config';
+import { type Entry, type Mode, paramsFor, type Protect } from '../../core/config';
 import { bps, cached, closeMarket, entryOrder, mirror, orderConfig, PER_SHARE, protectOrder } from './templates';
 
 export interface RsiOrderParams {

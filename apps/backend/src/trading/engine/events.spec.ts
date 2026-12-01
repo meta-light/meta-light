@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buyPrice, fill, kalshiFee, midAt, polymarketFee, quoteAt, stats, type Bucket, type MarketEvent, type Quote, type Trade } from './events';
+import { buyPrice, fill, kalshiFee, midAt, polymarketFee, quoteAt, stats, type MarketEvent, type Outcome, type Quote, type Trade } from './events';
 
 const H = 3_600_000;
 
@@ -45,23 +45,23 @@ describe('fills', () => {
   });
 
   it('sizes, charges and settles a Kalshi trade, and refuses after close', () => {
-    const bucket: Bucket = { id: 'b', label: '72-73', lo: 72, hi: 73, result: 1, quotes: [{ t: 0, bid: 0.38, ask: 0.4 }] };
+    const bucket: Outcome = { id: 'b', label: '72-73', result: 1, quotes: [{ t: 0, bid: 0.38, ask: 0.4 }] };
     const ev: MarketEvent = {
-      venue: 'kalshi', cityId: 'nyc', date: '2026-07-01', closeMs: 2 * H, buckets: [bucket], fee: { venue: 'kalshi', rate: 0.07 }, settledHigh: 72,
+      venue: 'kalshi', market: 'nyc', date: '2026-07-01', closeMs: 2 * H, outcomes: [bucket], fee: { venue: 'kalshi', rate: 0.07 },
     };
     const p = { stake: 10, maxStaleMs: 6 * H, halfSpread: 0.01 };
-    const t = fill('s', ev, { bucket, side: 'yes', t: H }, p)!;
+    const t = fill('s', ev, { outcome: bucket, side: 'yes', t: H }, p)!;
     expect(t.contracts).toBe(25);
     expect(t.fee).toBe(0.42);
     expect(t.pnl).toBeCloseTo(25 - 10 - 0.42);
-    expect(fill('s', ev, { bucket, side: 'no', t: H }, p)!.pnl).toBeCloseTo(-Math.floor(10 / 0.62) * 0.62 - kalshiFee(16, 0.62));
-    expect(fill('s', ev, { bucket, side: 'yes', t: 2 * H }, p)).toBeNull();
+    expect(fill('s', ev, { outcome: bucket, side: 'no', t: H }, p)!.pnl).toBeCloseTo(-Math.floor(10 / 0.62) * 0.62 - kalshiFee(16, 0.62));
+    expect(fill('s', ev, { outcome: bucket, side: 'yes', t: 2 * H }, p)).toBeNull();
   });
 });
 
 describe('stats', () => {
   const trade = (date: string, pnl: number): Trade => ({
-    strategy: 's', venue: 'kalshi', cityId: 'nyc', date, bucket: 'b', side: 'yes', t: 0, price: 0.5, contracts: 20, fee: 0, pnl, won: pnl > 0,
+    strategy: 's', venue: 'kalshi', market: 'nyc', date, outcome: 'b', side: 'yes', t: 0, price: 0.5, contracts: 20, fee: 0, pnl, won: pnl > 0,
   });
 
   it('measures drawdown on cumulative daily P&L', () => {

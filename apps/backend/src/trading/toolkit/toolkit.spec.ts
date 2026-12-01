@@ -1,7 +1,7 @@
 import { ExitLadder } from './exits';
 import { GateLog, quoteGates, type Gate } from './gates';
 import { coordinateDescent } from './search';
-import { EntryMemory, topK, topKPerGroup } from './selection';
+import { edgePerTime, EntryMemory, rankByEdgePerTime, topK, topKPerGroup } from './selection';
 
 interface C {
   id: string;
@@ -70,6 +70,22 @@ describe('topK', () => {
 
   it('caps picks per group', () => {
     expect(topKPerGroup(xs, (x) => x.score, (x) => x.group, 1).map((x) => x.id)).toEqual(['b', 'c']);
+  });
+});
+
+describe('edgePerTime', () => {
+  it('divides expected profit per dollar by the hold', () => {
+    expect(edgePerTime({ p: 0.6, payout: 1, cost: 0.5, hold: 2 })).toBeCloseTo(0.1);
+    expect(edgePerTime({ p: 0.6, payout: 1, cost: 0.5, hold: 0 })).toBeNaN();
+  });
+
+  it('prefers a short hold over a bigger but slower edge, and skips negative edge', () => {
+    const xs = [
+      { id: 'slow', e: { p: 0.7, payout: 1, cost: 0.5, hold: 10 } },
+      { id: 'fast', e: { p: 0.55, payout: 1, cost: 0.5, hold: 1 } },
+      { id: 'bad', e: { p: 0.4, payout: 1, cost: 0.5, hold: 1 } },
+    ];
+    expect(rankByEdgePerTime(xs, (x) => x.e).map((x) => x.id)).toEqual(['fast', 'slow']);
   });
 });
 

@@ -1,7 +1,7 @@
-import { diskStore, getStore, type KvStore } from '../store';
+import { diskStore, getStore, type KvStore } from './store';
 import { intervalMs, type Row } from './interval';
 
-export { DEFAULT_CACHE_DIR } from '../store';
+export { DEFAULT_CACHE_DIR } from './store';
 
 export type RangeFetcher = (
   asset: string,

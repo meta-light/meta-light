@@ -1,8 +1,9 @@
-import { cachedJson } from '../store';
+import { cachedJson } from './store';
 import { getJsonText } from './interval';
 import { mapPool, rateLimiter } from '../utils/async';
 import { eventDate, type KalshiMarket, strikeRange } from './prediction-markets';
-import type { Bucket, MarketEvent, Quote } from '../engine/events';
+import type { Quote } from '../engine/events';
+import type { Bucket, WeatherEvent } from '../toolkit/weather-events';
 
 export { eventDate, type KalshiMarket, strikeRange } from './prediction-markets';
 
@@ -82,7 +83,7 @@ export interface LoadOptions {
   onProgress?: (done: number, total: number) => void;
 }
 
-export async function kalshiEvents(cityId: string, series: string, opts: LoadOptions): Promise<MarketEvent[]> {
+export async function kalshiEvents(cityId: string, series: string, opts: LoadOptions): Promise<WeatherEvent[]> {
   const { markets, cutoff } = await settledMarkets(series);
   const byEvent = new Map<string, KalshiMarket[]>();
   for (const m of markets) {
@@ -102,7 +103,7 @@ export async function kalshiEvents(cityId: string, series: string, opts: LoadOpt
   });
   const quoteMap = new Map(quotes);
 
-  const events: MarketEvent[] = [];
+  const events: WeatherEvent[] = [];
   for (const [eventTicker, ms] of byEvent) {
     const buckets: Bucket[] = [];
     for (const m of ms) {
@@ -122,10 +123,10 @@ export async function kalshiEvents(cityId: string, series: string, opts: LoadOpt
     const ev = ms.find((m) => m.expiration_value);
     events.push({
       venue: 'kalshi',
-      cityId,
+      market: cityId,
       date: eventDate(eventTicker)!,
       closeMs: Math.max(...ms.map((m) => Date.parse(m.close_time))),
-      buckets,
+      outcomes: buckets,
       fee: { venue: 'kalshi', rate: 0.07 },
       settledHigh: ev?.expiration_value ? Number(ev.expiration_value) : null,
     });
