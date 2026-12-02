@@ -1,5 +1,5 @@
 import { EventView, type FillParams, type MarketEvent, type Outcome } from '../engine/events';
-import { normCdf } from './forecast-model';
+import { normCdf } from '../utils/normal';
 
 /** `[ms, price]` samples of the price the contract settles on, oldest first. */
 export type PriceSeries = readonly (readonly [number, number])[];

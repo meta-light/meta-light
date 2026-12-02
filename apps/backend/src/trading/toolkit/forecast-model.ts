@@ -2,7 +2,10 @@ import { maxBetween, type Obs } from '../data/iem';
 import type { City, Venue } from '../data/stations';
 import { forecastMax, type ForecastSeries } from '../data/open-meteo';
 import { nbmMax, type NbmRun } from '../data/nbm';
+import { normCdf } from '../utils/normal';
 import { addDays, stdDayWindow, zonedMs } from '../utils/time';
+
+export { normCdf };
 
 const PUBLISH_LAG = 6 * 3_600_000;
 
@@ -96,13 +99,6 @@ export function residuals(d: CityData, date: string, lead: Lead, p: ModelParams,
     if (r != null) out.push(r);
   }
   return out.reverse();
-}
-
-export function normCdf(z: number): number {
-  const x = Math.abs(z) / Math.SQRT2;
-  const t = 1 / (1 + 0.3275911 * x);
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return z >= 0 ? (1 + y) / 2 : (1 - y) / 2;
 }
 
 export function bucketProbs(
