@@ -1,6 +1,7 @@
 import { maxBetween, type Obs } from '../data/iem';
 import type { City, Venue } from '../data/stations';
 import { forecastMax, type ForecastSeries } from '../data/open-meteo';
+import { nbmMax, type NbmRun } from '../data/nbm';
 import { addDays, stdDayWindow, zonedMs } from '../utils/time';
 
 const PUBLISH_LAG = 6 * 3_600_000;
@@ -19,6 +20,8 @@ export interface ModelParams {
   window: number;
   minResiduals: number;
   bandwidth: number;
+  /** Scale residuals by NBM's spread for the day, so a day NBM is unsure about gets a wider distribution. */
+  scaleBySpread?: boolean;
 }
 
 export const DEFAULT_MODEL: ModelParams = { window: 60, minResiduals: 30, bandwidth: 1 };
@@ -29,6 +32,9 @@ export interface CityData {
   forecast: ForecastSeries;
   obs: Obs[];
   actuals: Map<string, number>;
+  /** When set, forecasts come from NBM instead of Open-Meteo. */
+  nbm?: NbmRun[];
+  obsLagMs?: number;
 }
 
 export const decisionMs = (city: City, date: string, lead: Lead): number =>
@@ -44,21 +50,34 @@ const FLOOR_SLACK: Record<Venue, number> = { kalshi: 1, polymarket: 0 };
 export interface Predictor {
   x: number;
   floor: number | null;
+  /** NBM's spread for the day's max, at least 1°F; residuals are in units of it when the model scales by spread. */
+  spread?: number;
+}
+
+function forecastPeak(d: CityData, from: number, to: number, t: number): { x: number; spread?: number } | null {
+  if (!d.nbm) {
+    const x = forecastMax(d.forecast, from, to, t);
+    return x == null ? null : { x };
+  }
+  const f = nbmMax(d.nbm, from, to, t);
+  return f && { x: f.x, ...(f.spread != null && { spread: Math.max(1, f.spread) }) };
 }
 
 export function predictor(d: CityData, date: string, lead: Lead): Predictor | null {
   const [from, to] = dayWindow(d, date);
   const t = decisionMs(d.city, date, lead);
   if (t <= from) {
-    const x = forecastMax(d.forecast, from, to, t);
-    return x == null ? null : { x, floor: null };
+    const f = forecastPeak(d, from, to, t);
+    return f && { ...f, floor: null };
   }
-  const seen = maxBetween(d.obs, from, Math.min(t, to));
-  const rest = t < to ? forecastMax(d.forecast, t, to, t) : null;
+  const seen = maxBetween(d.obs, from, Math.min(t - (d.obsLagMs ?? 0), to));
+  const rest = t < to ? forecastPeak(d, d.nbm ? from : t, to, t) : null;
   if (seen == null && rest == null) return null;
-  const x = Math.max(seen ?? -Infinity, rest ?? -Infinity);
-  return { x, floor: seen == null ? null : Math.round(seen) - FLOOR_SLACK[d.venue] };
+  const x = Math.max(seen ?? -Infinity, rest?.x ?? -Infinity);
+  return { x, floor: seen == null ? null : Math.round(seen) - FLOOR_SLACK[d.venue], ...(rest?.spread && { spread: rest.spread }) };
 }
+
+export const unit = (pr: Predictor, p: ModelParams): number => (p.scaleBySpread ? (pr.spread ?? 1) : 1);
 
 export function residuals(d: CityData, date: string, lead: Lead, p: ModelParams, memo: Map<string, number | null>): number[] {
   const t = decisionMs(d.city, date, lead);
@@ -71,7 +90,7 @@ export function residuals(d: CityData, date: string, lead: Lead, p: ModelParams,
     if (r === undefined) {
       const actual = d.actuals.get(past);
       const pr = actual == null ? null : predictor(d, past, lead);
-      r = actual == null || pr == null ? null : actual - pr.x;
+      r = actual == null || pr == null ? null : (actual - pr.x) / unit(pr, p);
       memo.set(key, r);
     }
     if (r != null) out.push(r);
@@ -91,10 +110,11 @@ export function bucketProbs(
   pred: Predictor,
   res: readonly number[],
   bandwidth: number,
+  k = 1,
 ): number[] {
   const probs = buckets.map(() => 0);
   for (const r of res) {
-    const v = pred.floor == null ? pred.x + r : Math.max(pred.floor, pred.x + r);
+    const v = pred.floor == null ? pred.x + r * k : Math.max(pred.floor, pred.x + r * k);
     buckets.forEach((b, i) => {
       const hi = b.hi === Infinity ? 1 : normCdf((b.hi + 0.5 - v) / bandwidth);
       const lo = b.lo === -Infinity ? 0 : normCdf((b.lo - 0.5 - v) / bandwidth);

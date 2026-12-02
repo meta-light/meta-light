@@ -1,6 +1,6 @@
 import { insertRows, upsert } from '../../database/sql';
 import { enabled } from '../../env';
-import { type DomainResult, finite, type PaperContext, type PaperDomain } from './paper';
+import { type DomainResult, finite, type PaperContext, type PaperDomain, type StrategyInfo } from './paper';
 import { CITIES, type Venue } from '../data/stations';
 import { stats, type FillParams, type Stats, type Trade } from './events';
 import { kalshiEvents } from '../data/kalshi';
@@ -8,14 +8,18 @@ import { DEFAULT_MODEL } from '../toolkit/forecast-model';
 import { polymarketEvents } from '../data/polymarket';
 import { backtest, cityData } from './event-run';
 import { v3Lineup } from '../strategies/weather/v3';
+import { v4Lineup } from '../strategies/weather/v4';
 import type { WeatherStrategy } from '../toolkit/weather-events';
 import { addDays } from '../utils/time';
 
 const WEATHER_WARMUP_DAYS = 120;
 const PAPER_FILLS: FillParams = { stake: 10, maxStaleMs: 3_600_000, halfSpread: 0 };
 
-/** Polymarket only: Kalshi lists too late for a d-2 entry and was flat at d-1 (plan.md, Weather v3). */
-export const WEATHER_PAPER = ['v3-d-2@6', 'v3-fav-2'];
+/**
+ * Polymarket only: Kalshi lists too late for a d-2 entry and was flat at d-1 (plan.md, Weather v3). The v4 d-2 trader
+ * is a shadow: its model still loses to the market on Brier (plan.md, Weather round 2).
+ */
+export const WEATHER_PAPER = ['v3-d-2@6', 'v3-fav-2', 'v4-d-2-edge-0.06'];
 
 export interface WeatherPaperReport {
   events: number;
@@ -28,14 +32,30 @@ export interface WeatherPaperReport {
 export const weatherDomain: PaperDomain<WeatherPaperReport> = {
   id: 'weather',
   enabled: () => enabled('ENABLE_PAPER_WEATHER'),
+  catalog: weatherCatalog,
   run: paperWeather,
 };
 
-/** Paper strategies by id from the v3 lineup, sharing one model as the lineup does. */
+function weatherCatalog(): StrategyInfo[] {
+  const on = enabled('ENABLE_PAPER_WEATHER');
+  const { strategies, skipped } = weatherStrategies(WEATHER_PAPER);
+  const shared = { venues: ['polymarket'], fills: PAPER_FILLS, model: DEFAULT_MODEL, warmupDays: WEATHER_WARMUP_DAYS };
+  return [
+    ...strategies.map((s) => ({
+      strategy: s.name,
+      enabled: on,
+      note: on ? null : 'ENABLE_PAPER_WEATHER is off',
+      params: { ...s.params, ...shared },
+    })),
+    ...skipped.map((s) => ({ strategy: s.strategy, enabled: false, note: s.reason, params: shared })),
+  ];
+}
+
+/** Paper strategies by id from the v3 and v4 lineups, sharing one model as the lineups do. */
 export function weatherStrategies(ids: readonly string[]): { strategies: WeatherStrategy[]; skipped: { strategy: string; reason: string }[] } {
-  const lineup = new Map(v3Lineup().map((s) => [s.name, s]));
+  const lineup = new Map([...v3Lineup(), ...v4Lineup()].map((s) => [s.name, s]));
   const strategies = ids.flatMap((id) => lineup.get(id) ?? []);
-  const skipped = ids.filter((id) => !lineup.has(id)).map((strategy) => ({ strategy, reason: 'not in the v3 lineup' }));
+  const skipped = ids.filter((id) => !lineup.has(id)).map((strategy) => ({ strategy, reason: 'not in the v3 or v4 lineup' }));
   return { strategies, skipped };
 }
 
@@ -83,7 +103,7 @@ async function paperWeather({ sql, start, day: today, now, log }: PaperContext):
     }
     for (const [scope, ts] of scopes) rows.push(weatherStatsRow(s.name, scope, today, start, stats(ts), now));
   }
-  return { report: { events: paperEvents, trades: trades.length, strategies: strategies.length, skipped, warnings }, stats: rows };
+  return { report: { events: paperEvents, trades: trades.length, strategies: strategies.length, skipped, warnings }, stats: rows, skipped };
 }
 
 const TRADE_COLS = ['strategy', 'venue', 'city', 'date', 'bucket', 'side', 't', 'price', 'contracts', 'fee', 'pnl', 'won'] as const;

@@ -8,6 +8,10 @@ export interface FillParams {
   stake: number;
   maxStaleMs: number;
   halfSpread: number;
+  /** Fill against later taker trades instead of the quote: within `windowMs`, at no worse than the last price plus `maxSlip`. */
+  prints?: { windowMs: number; maxSlip: number };
+  /** Most a strategy stakes on one event; orders go in by descending edge. */
+  perEvent?: number;
 }
 
 export const DEFAULT_FILL: FillParams = { stake: 10, maxStaleMs: 6 * 3_600_000, halfSpread: 0.01 };
@@ -65,10 +69,45 @@ export interface Trade {
   edge?: number;
 }
 
+/**
+ * VWAP of the taker buys of our side after `o.t` that a limit at the last price plus `maxSlip` would have matched,
+ * taken until they cover the order. Too little volume in the window means no fill.
+ */
+function printFill(o: Order, q: Quote | null, venue: Venue, p: FillParams): { price: number; contracts: number } | null {
+  const last = buyPrice(q, o.side, venue, 0);
+  if (last == null || !p.prints) return null;
+  const limit = last + p.prints.maxSlip;
+  const need = VENUE_SPECS[venue].contracts(p.stake, last);
+  let size = 0;
+  let cost = 0;
+  for (const x of o.outcome.prints!) {
+    if (x.t <= o.t) continue;
+    if (x.t > o.t + p.prints.windowMs) break;
+    if (x.side !== o.side || x.price > limit) continue;
+    const take = Math.min(x.size, need - size);
+    size += take;
+    cost += take * x.price;
+    if (size >= need - 1e-9) break;
+  }
+  if (size < need - 1e-9) return null;
+  const price = Math.round((cost / size) * 1000) / 1000;
+  return price <= 0.01 || price >= 0.99 ? null : { price, contracts: VENUE_SPECS[venue].contracts(p.stake, price) };
+}
+
 export function fill(strategy: string, ev: MarketEvent, o: Order, p: FillParams): Trade | null {
-  const price = buyPrice(quoteAt(o.outcome.quotes, o.t, p.maxStaleMs), o.side, ev.venue, p.halfSpread);
-  if (price == null || o.t >= ev.closeMs) return null;
-  const contracts = VENUE_SPECS[ev.venue].contracts(p.stake, price);
+  if (o.t >= ev.closeMs) return null;
+  const q = quoteAt(o.outcome.quotes, o.t, p.maxStaleMs);
+  let price: number | null;
+  let contracts: number;
+  if (p.prints && o.outcome.prints) {
+    const f = printFill(o, q, ev.venue, p);
+    if (!f) return null;
+    ({ price, contracts } = f);
+  } else {
+    price = buyPrice(q, o.side, ev.venue, p.halfSpread);
+    if (price == null) return null;
+    contracts = VENUE_SPECS[ev.venue].contracts(p.stake, price);
+  }
   const f = fee(ev.fee, contracts, price);
   const won = (o.side === 'yes') === (o.outcome.result === 1);
   const pnl = (won ? contracts : 0) - contracts * price - f;
@@ -112,6 +151,8 @@ export class EventView<E extends MarketEvent = MarketEvent> {
 
 export interface Strategy<V extends EventView<any> = EventView> {
   name: string;
+  /** Settings shown on the paper page. */
+  params?: object;
   decide(view: V): Order<V['event']['outcomes'][number]>[];
 }
 
@@ -161,12 +202,21 @@ export interface Quote {
   ask: number | null;
 }
 
+/** A taker trade: `side` is the outcome the taker bought and `price` what they paid for it. */
+export interface Print {
+  t: number;
+  side: Side;
+  price: number;
+  size: number;
+}
+
 /** One way the event can resolve; exactly one outcome of an event has `result` 1. */
 export interface Outcome {
   id: string;
   label: string;
   result: 0 | 1;
   quotes: Quote[];
+  prints?: Print[];
 }
 
 export interface FeeModel {

@@ -72,6 +72,42 @@ CREATE TABLE IF NOT EXISTS paper_positions (
   updated_at integer NOT NULL,
   PRIMARY KEY (domain, strategy, asset)
 );
+
+CREATE TABLE IF NOT EXISTS paper_strategies (
+  domain text NOT NULL,
+  strategy text NOT NULL,
+  enabled integer NOT NULL,
+  note text,
+  params text NOT NULL,
+  updated_at integer NOT NULL,
+  PRIMARY KEY (domain, strategy)
+);
+
+CREATE TABLE IF NOT EXISTS paper_fills (
+  domain text NOT NULL,
+  strategy text NOT NULL,
+  t text NOT NULL,
+  asset text NOT NULL,
+  side text NOT NULL,
+  quantity real NOT NULL,
+  price real NOT NULL,
+  commission real NOT NULL,
+  PRIMARY KEY (domain, strategy, t, asset, side)
+);
+
+CREATE TABLE IF NOT EXISTS updown_books (
+  asset text NOT NULL,
+  open_ms integer NOT NULL,
+  t integer NOT NULL,
+  best_bid real,
+  best_ask real,
+  bid_size real NOT NULL,
+  ask_size real NOT NULL,
+  bid_depth real NOT NULL,
+  ask_depth real NOT NULL,
+  last real,
+  PRIMARY KEY (asset, open_ms, t)
+);
 `;
 
 const WEATHER_SQL = `

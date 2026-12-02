@@ -1,12 +1,15 @@
 import type { Sql } from '../database/sql';
 import { hyperliquidOpenInterest } from './hyperliquid';
 import { nockMergeMining } from './nock';
+import { updownBooks } from './updown';
 
 const MIN = 60_000;
 
 export type Job = (sql: Sql, now: number) => Promise<number>;
 
-export const FAST_JOBS: Record<string, Job> = {};
+export const FAST_JOBS: Record<string, Job> = {
+  'polymarket:updown-books': updownBooks,
+};
 
 export const HOURLY_JOBS: Record<string, Job> = {
   'hyperliquid:open-interest': hyperliquidOpenInterest,

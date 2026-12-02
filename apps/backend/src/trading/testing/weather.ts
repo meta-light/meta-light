@@ -2,14 +2,15 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_CACHE_DIR } from '../data/cache';
 import { CITIES, cityById, VENUES, type Venue } from '../data/stations';
-import { DEFAULT_FILL, type Stats } from '../engine/events';
+import { DEFAULT_FILL, type FillParams, type Stats } from '../engine/events';
 import type { WeatherStrategy } from '../toolkit/weather-events';
 import { calibration } from '../toolkit/calibration';
-import { DEFAULT_MODEL, LEAD_NAMES } from '../toolkit/forecast-model';
+import { DEFAULT_MODEL, LEAD_NAMES, type ModelParams } from '../toolkit/forecast-model';
 import { backtest, eventViews, loadCity, validate, type VenueData } from '../engine/event-run';
 import { explore, lineup, MIN_EDGES } from '../strategies/weather/v1';
 import { v2Lineup } from '../strategies/weather/v2';
 import { v3Lineup } from '../strategies/weather/v3';
+import { v4Lineup } from '../strategies/weather/v4';
 import { addDays, isoDate } from '../utils/time';
 
 type Flags = Record<string, string>;
@@ -19,7 +20,7 @@ function parseArgs(argv: string[]): { cmd: string; flags: Flags } {
   let cmd = 'help';
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a.startsWith('--')) flags[a.slice(2)] = argv[++i] ?? '';
+    if (a.startsWith('--')) flags[a.slice(2)] = argv[i + 1]?.startsWith('--') ? '' : (argv[++i] ?? '');
     else cmd = a;
   }
   return { cmd, flags };
@@ -38,7 +39,15 @@ async function load(flags: Flags): Promise<VenueData[]> {
   for (const v of venues) {
     for (const c of cities) {
       console.error(`loading ${v} ${c.id} ${since}..${until}`);
-      out.push(await loadCity(v, c, { since, until, log: (m) => console.error(m) }));
+      out.push(await loadCity(v, c, {
+        since,
+        until,
+        prints: !('quotes' in flags),
+        specials: 'specials' in flags,
+        nbm: 'nbm' in flags,
+        obsLagMs: num(flags, 'obs-lag-h', 0) * 3_600_000,
+        log: (m) => console.error(m),
+      }));
     }
   }
   return out;
@@ -62,11 +71,20 @@ async function save(cmd: string, body: unknown): Promise<string> {
   return file;
 }
 
-const fillsOf = (flags: Flags) => ({
+const DEFAULT_PER_EVENT = 20;
+
+/** Quote fills assume the last trade price was there to take; print fills need a later trade on our side. */
+const fillsOf = (flags: Flags): FillParams => ({
   stake: num(flags, 'stake', DEFAULT_FILL.stake),
   halfSpread: num(flags, 'half-spread', DEFAULT_FILL.halfSpread),
   maxStaleMs: num(flags, 'max-stale-h', DEFAULT_FILL.maxStaleMs / 3_600_000) * 3_600_000,
+  ...(!('quotes' in flags) && {
+    prints: { windowMs: num(flags, 'print-window-h', 6) * 3_600_000, maxSlip: num(flags, 'max-slip', 0.03) },
+  }),
+  ...(num(flags, 'per-event', DEFAULT_PER_EVENT) > 0 && { perEvent: num(flags, 'per-event', DEFAULT_PER_EVENT) }),
 });
+
+const modelOf = (flags: Flags): ModelParams => ({ ...DEFAULT_MODEL, ...('spread' in flags && { scaleBySpread: true }) });
 
 async function main(): Promise<void> {
   const { cmd, flags } = parseArgs(process.argv.slice(2));
@@ -102,7 +120,7 @@ async function main(): Promise<void> {
     const fills = fillsOf(flags);
     const out = [];
     for (const venue of VENUES) {
-      const views = data.filter((d) => d.venue === venue).flatMap((d) => eventViews(d, DEFAULT_MODEL, fills));
+      const views = data.filter((d) => d.venue === venue).flatMap((d) => eventViews(d, modelOf(flags), fills));
       if (!views.length) continue;
       for (const lead of LEAD_NAMES) {
         for (const [label, keep] of [
@@ -132,10 +150,13 @@ async function main(): Promise<void> {
       explore,
       v2: v2Lineup,
       v3: v3Lineup,
+      v4: () => v4Lineup(),
+      v34: () => [...v3Lineup(), ...v4Lineup()],
       all: () => [...lineup(edges), ...explore(), ...v2Lineup()],
     };
     const strategies = (lineups[flags.lineup ?? ''] ?? (() => lineup(edges)))();
-    const res = backtest(data, strategies, DEFAULT_MODEL, fills, split);
+    const model = modelOf(flags);
+    const res = backtest(data, strategies, model, fills, split);
 
     const head = ['strategy', 'trades', 'win', 'P&L', 'ROI', 'maxDD', 'Sharpe'];
     for (const [label, key] of [['all', 'all'], [`train (< ${split})`, 'train'], [`test (>= ${split})`, 'test']] as const) {
@@ -146,11 +167,11 @@ async function main(): Promise<void> {
     console.log(table(['venue:city', 'lead', 'events', 'model', 'market'], res.brier.map((b) => [
       `${b.venue}:${b.cityId}`, b.lead, String(b.events), b.model.toFixed(4), b.market.toFixed(4),
     ]), 2));
-    const file = await save('backtest', { args: { ...flags, split, fills, model: DEFAULT_MODEL }, ...res });
+    const file = await save('backtest', { args: { ...flags, split, fills, model }, ...res });
     console.log(`\nsaved ${file}`);
     return;
   }
-  console.log('usage: bun src/trading/testing/weather.ts sync|validate|calibrate|backtest [--venue kalshi|polymarket|all] [--cities nyc,chi,mia,aus,lax] [--since YYYY-MM-DD] [--lineup explore|v2|v3|all]');
+  console.log('usage: bun src/trading/testing/weather.ts sync|validate|calibrate|backtest [--venue kalshi|polymarket|all] [--cities nyc,chi,mia,aus,lax] [--since YYYY-MM-DD] [--lineup explore|v2|v3|v4|v34|all] [--quotes | [--print-window-h 6] [--max-slip 0.03]] [--per-event USD, 0 for none] [--specials] [--nbm [--spread]] [--obs-lag-h 1] [--max-stale-h 6]');
 }
 
 main().catch((e: unknown) => {

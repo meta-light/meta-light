@@ -3,6 +3,7 @@ import { recorderStatements } from '../database/recorder';
 import { sqlStore } from '../trading/data/store';
 import { runJobs } from './collectors';
 import { type MergeMining, saveNock } from './nock';
+import { summarize } from './updown';
 
 function fakeSql(answers: Record<string, unknown[]> = {}): Sql & { calls: { query: string; params: unknown[] }[] } {
   const calls: { query: string; params: unknown[] }[] = [];
@@ -49,8 +50,23 @@ describe('insertRows', () => {
 describe('recorder schema', () => {
   it('splits into idempotent statements', () => {
     const s = recorderStatements();
-    expect(s.length).toBe(5);
+    expect(s.length).toBe(8);
     for (const q of s) expect(q).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS/);
+  });
+});
+
+describe('updown book summary', () => {
+  it('finds the best quotes whatever the level order and sums the size near them', () => {
+    const lv = (price: string, size: string) => ({ price, size });
+    expect(summarize({ bids: [lv('0.01', '1000'), lv('0.68', '300'), lv('0.69', '35'), lv('0.6', '9')], asks: [lv('0.99', '1000'), lv('0.71', '500'), lv('0.7', '373')] })).toEqual({
+      bestBid: 0.69,
+      bestAsk: 0.7,
+      bidSize: 35,
+      askSize: 373,
+      bidDepth: 335,
+      askDepth: 873,
+    });
+    expect(summarize({ bids: [], asks: [] })).toEqual({ bestBid: null, bestAsk: null, bidSize: 0, askSize: 0, bidDepth: 0, askDepth: 0 });
   });
 });
 

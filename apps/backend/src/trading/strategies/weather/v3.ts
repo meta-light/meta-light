@@ -27,6 +27,7 @@ export function noSeller(name: string, rule: NoRule, model: FittedModel): Weathe
   if ((rule.ratio != null || rule.minDist > 0) && !lead) throw new Error(`${name}: model checks need a d-2 or d-1 12:00 entry`);
   return {
     name,
+    params: rule,
     decide(v: ForecastView): Order<Bucket>[] {
       const t = zonedMs(addDays(v.event.date, rule.day), rule.hour, v.data.city.tz);
       const mids = v.event.outcomes.map((b) => v.mid(b, t));

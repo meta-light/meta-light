@@ -2,6 +2,7 @@ import { cliHighs, dailyMetarHighs, hourlyObs } from '../data/iem';
 import type { City, Venue } from '../data/stations';
 import { fill, stats, type FillParams, type Stats, type Trade } from './events';
 import { forecastSeries } from '../data/open-meteo';
+import { nbmRuns } from '../data/nbm';
 import { kalshiEvents } from '../data/kalshi';
 import { LEAD_NAMES, type CityData, type ModelParams } from '../toolkit/forecast-model';
 import { polymarketEvents } from '../data/polymarket';
@@ -15,10 +16,21 @@ export interface VenueData {
   data: CityData;
 }
 
-export interface LoadArgs {
+export interface LoadArgs extends DataOptions {
   since: string;
   until: string;
+  /** Load Polymarket trade prints for print-based fills. */
+  prints?: boolean;
   log?: (msg: string) => void;
+}
+
+export interface DataOptions {
+  /** Add intra-hour special reports to the METARs, as the venues' settlement sources do. */
+  specials?: boolean;
+  /** Forecast from NBM instead of Open-Meteo. */
+  nbm?: boolean;
+  /** Hide each observation from the model until this long after its stamp, to test for publish-lag lookahead. */
+  obsLagMs?: number;
 }
 
 export async function loadCity(venue: Venue, city: City, args: LoadArgs): Promise<VenueData> {
@@ -33,20 +45,24 @@ export async function loadCity(venue: Venue, city: City, args: LoadArgs): Promis
     }
   };
   const opts = { since: args.since, until: args.until, onProgress };
-  const events = venue === 'kalshi' ? await kalshiEvents(city.id, series, opts) : await polymarketEvents(city.id, series, opts);
+  const events =
+    venue === 'kalshi'
+      ? await kalshiEvents(city.id, series, opts)
+      : await polymarketEvents(city.id, series, { ...opts, prints: args.prints });
   log(`  ${venue} ${city.id}: ${events.length} events; forecasts + observations`);
-  return { venue, city, events, data: await cityData(venue, city, args.since, args.until) };
+  return { venue, city, events, data: await cityData(venue, city, args.since, args.until, args) };
 }
 
-export async function cityData(venue: Venue, city: City, since: string, until: string): Promise<CityData> {
+export async function cityData(venue: Venue, city: City, since: string, until: string, opts: DataOptions = {}): Promise<CityData> {
   const { station } = city[venue];
   const from = addDays(since, -75);
   const forecast = await forecastSeries(station, from, until);
-  const obs = await hourlyObs(station.icao, from, until);
+  const obs = await hourlyObs(station.icao, from, until, opts.specials);
   const years = [];
   for (let y = Number(from.slice(0, 4)); y <= Number(until.slice(0, 4)); y++) years.push(y);
   const actuals = venue === 'kalshi' ? await cliHighs(station.icao, years) : dailyMetarHighs(obs, city.tz);
-  return { city, venue, forecast, obs, actuals };
+  const nbm = opts.nbm ? await nbmRuns(station.icao, from, until) : undefined;
+  return { city, venue, forecast, obs, actuals, ...(nbm && { nbm }), ...(opts.obsLagMs && { obsLagMs: opts.obsLagMs }) };
 }
 
 export interface ValidationRow {
@@ -108,9 +124,15 @@ export function backtest(
   const ordered = perCity.flat().sort((a, b) => a.event.date.localeCompare(b.event.date));
   for (const view of ordered) {
     for (const s of strategies) {
-      for (const o of s.decide(view)) {
+      const orders = s.decide(view);
+      if (fills.perEvent != null) orders.sort((a, b) => (b.edge ?? 0) - (a.edge ?? 0));
+      let staked = 0;
+      for (const o of orders) {
+        if (fills.perEvent != null && staked + fills.stake > fills.perEvent + 1e-9) break;
         const t = fill(s.name, view.event, o, fills);
-        if (t) trades.push(t);
+        if (!t) continue;
+        trades.push(t);
+        staked += t.contracts * t.price;
       }
     }
   }

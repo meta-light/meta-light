@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { Sql } from '../database/sql';
 import { BASKET, lastWeights, paperPlan } from '../trading/engine/paper';
 import { REGISTRY } from '../trading/engine/registry';
-import { paperMonitor } from './monitor';
+import { paperDetail, paperMonitor } from './monitor';
 
 const stat = (strategy: string, day: string, total_return: number) => ({
   domain: 'crypto', strategy, day, since: '2026-11-16', trades: 3, roi: null, total_return, hold_return: 0.01, max_drawdown: -0.02, sharpe: 1, updated_at: 0,
 });
 
-function fakeSql(stats: unknown[], positions: unknown[]): Sql {
+function fakeSql(stats: unknown[], positions: unknown[], tables: Record<string, unknown[]> = {}): Sql {
   return {
     run: async () => {},
-    all: async <T>(q: string) => (q.includes('paper_positions') ? positions : stats) as T[],
+    all: async <T>(q: string) => {
+      const table = q.match(/FROM (\w+)/)![1]!;
+      if (table === 'paper_weather_trades' && !tables[table]) throw new Error('no such table');
+      return (table === 'paper_stats' ? stats : table === 'paper_positions' ? positions : (tables[table] ?? [])) as T[];
+    },
   } as unknown as Sql;
 }
 
@@ -34,6 +38,34 @@ describe('paperMonitor', () => {
     const m = await paperMonitor(fakeSql([stat('a', '2026-12-01', 0.02), weather], []));
     expect(m.latest.map((s) => [s.domain, s.strategy])).toEqual([['crypto', 'a'], ['weather', 'a']]);
     expect(m.latest[1]).toMatchObject({ totalReturn: -0.3, nav: null });
+  });
+});
+
+describe('paperDetail', () => {
+  const catalog = { domain: 'weather', strategy: 'a', enabled: 0, note: 'off', params: '{"lo":0.02}', updated_at: 1 };
+
+  it('splits the all scope from per-venue scopes, parses params and reads weather trades', async () => {
+    const all = (day: string) => ({ ...stat('a', day, 0), domain: 'weather', scope: 'all', roi: 0.1, total_return: null });
+    const d = await paperDetail(
+      fakeSql([all('2026-11-30'), all('2026-12-01'), { ...all('2026-11-30'), scope: 'polymarket' }, { ...all('2026-12-01'), scope: 'polymarket' }], [], {
+        paper_strategies: [catalog],
+        paper_weather_trades: [{ venue: 'polymarket', city: 'nyc', date: '2026-12-01', bucket: '40-41', side: 'no', t: 0, price: 0.9, contracts: 11, fee: 0, pnl: 1.1 }],
+      }),
+      'weather',
+      'a',
+    );
+    expect(d.info).toMatchObject({ enabled: false, note: 'off', params: { lo: 0.02 } });
+    expect(d.history.map((s) => s.day)).toEqual(['2026-11-30', '2026-12-01']);
+    expect(d.scopes).toMatchObject([{ scope: 'polymarket', day: '2026-12-01' }]);
+    expect(d.trades[0]).toMatchObject({ instrument: 'polymarket:nyc 2026-12-01 40-41', side: 'no', quantity: 11, pnl: 1.1 });
+  });
+
+  it('returns no weather trades while their table is missing, and crypto fills without P&L', async () => {
+    expect((await paperDetail(fakeSql([], []), 'weather', 'a')).trades).toEqual([]);
+    const fill = { t: '2026-12-01', asset: 'BTC-USD', side: 'buy', quantity: 0.1, price: 90_000, commission: 9 };
+    const d = await paperDetail(fakeSql([], [], { paper_fills: [fill] }), 'crypto', 'a');
+    expect(d.info).toBeNull();
+    expect(d.trades).toEqual([{ t: '2026-12-01', instrument: 'BTC-USD', side: 'buy', quantity: 0.1, price: 90_000, fee: 9, pnl: null }]);
   });
 });
 
@@ -65,10 +97,11 @@ describe('paperPlan', () => {
         'pairs-hedge-ratio',
         'pairs-ratio-zscore',
         'intraday-30m-stop-breakout',
+        'intraday-1m-ema-scalp',
         'xs-momentum-neutral',
         ...skipped.filter((id) => id.startsWith('fx-')),
       ].sort(),
     );
-    expect(skipped).toHaveLength(12);
+    expect(skipped).toHaveLength(13);
   });
 });

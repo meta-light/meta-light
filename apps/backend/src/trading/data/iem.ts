@@ -33,13 +33,14 @@ export interface Obs {
   f: number;
 }
 
-export async function hourlyObs(icao: string, from: string, to: string): Promise<Obs[]> {
+/** `specials` adds the SPECI reports filed between hourly METARs, which Polymarket's settlement source includes. */
+export async function hourlyObs(icao: string, from: string, to: string, specials = false): Promise<Obs[]> {
   const asos = icao.replace(/^K/, '');
   const out: Obs[] = [];
   for (const month of monthsBetween(from, to)) {
     const end = monthEnd(month);
     const rows = await cachedJson(
-      `weather/iem/asos/${icao}-${month.slice(0, 7)}`,
+      `weather/iem/${specials ? 'asos-speci' : 'asos'}/${icao}-${month.slice(0, 7)}`,
       async () => {
         await limit();
         const a = new Date(Date.parse(`${month}T00:00:00Z`) - 86_400_000);
@@ -48,7 +49,7 @@ export async function hourlyObs(icao: string, from: string, to: string): Promise
           `${IEM}/cgi-bin/request/asos.py?station=${asos}&data=tmpf` +
           `&year1=${a.getUTCFullYear()}&month1=${a.getUTCMonth() + 1}&day1=${a.getUTCDate()}` +
           `&year2=${b.getUTCFullYear()}&month2=${b.getUTCMonth() + 1}&day2=${b.getUTCDate()}` +
-          `&tz=Etc/UTC&format=onlycomma&latlon=no&missing=empty&report_type=3`;
+          `&tz=Etc/UTC&format=onlycomma&latlon=no&missing=empty&report_type=3${specials ? '&report_type=4' : ''}`;
         const csv = await getText(url);
         const obs: [number, number][] = [];
         for (const line of csv.split('\n').slice(1)) {
