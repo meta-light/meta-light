@@ -13,6 +13,100 @@ interface PaperMonitor {
   strategies?: PaperStrategy[];
 }
 
+const MARKETS: Record<string, string> = { crypto: 'Crypto', weather: 'Weather', updown: 'Up/Down' };
+const marketName = (domain: string) => MARKETS[domain] ?? domain;
+
+const cell = 'px-3 py-2.5';
+const num = `${cell} text-right tabular-nums`;
+
+function Dot({ info }: { info: PaperStrategy | undefined }) {
+  const color = !info ? 'bg-gray-700' : info.enabled ? 'bg-green-400' : 'bg-yellow-500';
+  const label = !info ? 'status unknown' : info.enabled ? 'on' : `off${info.note ? `: ${info.note}` : ''}`;
+  return <span className={`mr-2 inline-block h-1.5 w-1.5 shrink-0 rounded-full ${color}`} title={label} aria-label={label} />;
+}
+
+function Book({ s, info, curve, staked }: { s: PaperStat; info: PaperStrategy | undefined; curve: number[]; staked: boolean }) {
+  return (
+    <tr className="border-t border-gray-900 hover:bg-gray-950">
+      <td className={cell}>
+        <div className="flex items-center">
+          <Dot info={info} />
+          <Link href={href(s)} className="whitespace-nowrap hover:text-green-400">
+            {s.strategy}
+          </Link>
+        </div>
+        {info && <div className="mt-0.5 max-w-xs truncate pl-3.5 text-xs text-gray-600">{summary(info.params, 3)}</div>}
+      </td>
+      {!staked && <td className={num}>{usd(s.nav)}</td>}
+      <td className={`${num} ${tone(s.totalReturn)}`}>{pct(s.totalReturn)}</td>
+      {!staked && <td className={`${num} text-gray-500`}>{pct(s.holdReturn)}</td>}
+      <td className={num}>{pct(s.maxDrawdown)}</td>
+      <td className={num}>{s.sharpe?.toFixed(2) ?? '–'}</td>
+      <td className={num}>{s.trades}</td>
+      <td className={`${cell} w-32`}>
+        <Spark points={curve} width={112} height={24} />
+      </td>
+    </tr>
+  );
+}
+
+function Market({ domain, books, info, curves }: { domain: string; books: PaperStat[]; info: Map<string, PaperStrategy>; curves: Map<string, number[]> }) {
+  const staked = domain !== 'crypto';
+  const th = 'px-3 py-2 font-normal';
+  return (
+    <section className="mt-10">
+      <h2 className="mb-2 flex items-baseline gap-3 px-3">
+        <span className="text-green-400">{marketName(domain)}</span>
+        <span className="text-xs text-gray-600">
+          {books.length} {books.length === 1 ? 'book' : 'books'} · {staked ? 'ROI on stake' : 'return on NAV vs buy & hold'}
+        </span>
+      </h2>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead className="text-xs text-gray-500">
+            <tr>
+              <th className={`${th} text-left`}>Strategy</th>
+              {!staked && <th className={`${th} text-right`}>NAV</th>}
+              <th className={`${th} text-right`}>{staked ? 'ROI' : 'Return'}</th>
+              {!staked && <th className={`${th} text-right`}>Hold</th>}
+              <th className={`${th} text-right`}>Max DD</th>
+              <th className={`${th} text-right`}>Sharpe</th>
+              <th className={`${th} text-right`}>Trades</th>
+              <th className={`${th} text-left`}>Since start</th>
+            </tr>
+          </thead>
+          <tbody>
+            {books.map((s) => (
+              <Book key={key(s)} s={s} info={info.get(key(s))} curve={curves.get(key(s)) ?? []} staked={staked} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Idle({ idle }: { idle: PaperStrategy[] }) {
+  return (
+    <section className="mt-12">
+      <h2 className="mb-2 px-3 text-gray-400">Not running</h2>
+      <ul>
+        {idle.map((s) => (
+          <li key={key(s)} className="flex flex-wrap items-baseline gap-x-3 border-t border-gray-900 px-3 py-2">
+            <span className="w-16 text-xs text-gray-600">{marketName(s.domain)}</span>
+            <Link href={href(s)} className="whitespace-nowrap hover:text-green-400">
+              {s.strategy}
+            </Link>
+            <span className="text-xs">
+              <Status info={s} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default async function PaperPage() {
   const data = await load<PaperMonitor>('/paper');
   if (typeof data === 'string') {
@@ -20,97 +114,30 @@ export default async function PaperPage() {
   }
   const curves = new Map<string, number[]>();
   for (const s of data.history) if (s.totalReturn != null) curves.set(key(s), [...(curves.get(key(s)) ?? []), s.totalReturn]);
-  const held = new Map<string, PaperPosition[]>();
-  for (const p of data.positions) held.set(key(p), [...(held.get(key(p)) ?? []), p]);
   const info = new Map((data.strategies ?? []).map((s) => [key(s), s]));
   const ran = new Set(data.latest.map(key));
   const idle = (data.strategies ?? []).filter((s) => !ran.has(key(s)));
   const asOf = data.latest.reduce((d, s) => (s.day > d ? s.day : d), '');
+  const markets = new Map<string, PaperStat[]>();
+  for (const s of data.latest) markets.set(s.domain, [...(markets.get(s.domain) ?? []), s]);
 
   return (
-    <main className="min-h-screen bg-black p-6 font-mono text-sm text-gray-200">
-      <h1 className="text-lg text-green-400">Paper books</h1>
-      <p className="mb-4 text-gray-500">
-        Crypto books on ${data.capital.toLocaleString()} each; staked books (weather, up/down) show ROI on stake{asOf && `, as of ${asOf}`}. Returns are since each book&apos;s start. Click a strategy for its params, positions, history and trades.
-      </p>
-      {data.latest.length === 0 ? (
-        <p className="text-gray-500">No paper runs recorded yet.</p>
-      ) : (
-        <table className="w-full border-collapse">
-          <thead className="text-left text-gray-500">
-            <tr className="border-b border-gray-800">
-              <th className="py-2 pr-4">Market</th>
-              <th className="pr-4">Strategy</th>
-              <th className="pr-4">Status</th>
-              <th className="pr-4 text-right">NAV</th>
-              <th className="pr-4 text-right">Return</th>
-              <th className="pr-4 text-right">Hold</th>
-              <th className="pr-4 text-right">Max DD</th>
-              <th className="pr-4 text-right">Sharpe</th>
-              <th className="pr-4 text-right">Trades</th>
-              <th className="pr-4">Since start</th>
-              <th>Positions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.latest.map((s) => {
-              const i = info.get(key(s));
-              return (
-                <tr key={key(s)} className="border-b border-gray-900 align-top hover:bg-gray-950">
-                  <td className="py-2 pr-4 text-gray-400">{s.domain}</td>
-                  <td className="pr-4">
-                    <Link href={href(s)} className="underline decoration-gray-700 hover:text-green-400">
-                      {s.strategy}
-                    </Link>
-                    {i && <div className="max-w-md truncate text-xs text-gray-600">{summary(i.params)}</div>}
-                  </td>
-                  <td className="pr-4 whitespace-nowrap">{i ? (i.enabled ? <span className="text-green-400">on</span> : <span className="text-yellow-500">off</span>) : <span className="text-gray-600">–</span>}</td>
-                  <td className="pr-4 text-right tabular-nums">{usd(s.nav)}</td>
-                  <td className={`pr-4 text-right tabular-nums ${tone(s.totalReturn)}`}>{pct(s.totalReturn)}</td>
-                  <td className={`pr-4 text-right tabular-nums ${tone(s.holdReturn)}`}>{pct(s.holdReturn)}</td>
-                  <td className="pr-4 text-right tabular-nums">{pct(s.maxDrawdown)}</td>
-                  <td className="pr-4 text-right tabular-nums">{s.sharpe?.toFixed(2) ?? '–'}</td>
-                  <td className="pr-4 text-right tabular-nums">{s.trades}</td>
-                  <td className="pr-4 py-1">
-                    <Spark points={curves.get(key(s)) ?? []} />
-                  </td>
-                  <td className="text-gray-400">
-                    {(held.get(key(s)) ?? []).map((p) => (
-                      <span key={p.asset} className={`mr-3 whitespace-nowrap ${tone(p.weight)}`}>
-                        {p.asset} {pct(p.weight)}
-                      </span>
-                    ))}
-                    {!held.has(key(s)) && <span className="text-gray-600">flat</span>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      {idle.length > 0 && (
-        <>
-          <h2 className="mt-8 mb-2 text-gray-400">Not running</h2>
-          <table className="w-full border-collapse">
-            <tbody>
-              {idle.map((s) => (
-                <tr key={key(s)} className="border-b border-gray-900 align-top">
-                  <td className="py-2 pr-4 text-gray-400">{s.domain}</td>
-                  <td className="pr-4">
-                    <Link href={href(s)} className="underline decoration-gray-700 hover:text-green-400">
-                      {s.strategy}
-                    </Link>
-                  </td>
-                  <td className="pr-4">
-                    <Status info={s} />
-                  </td>
-                  <td className="text-xs text-gray-600">{summary(s.params)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      )}
+    <main className="min-h-screen bg-black px-4 py-10 font-mono text-sm text-gray-200">
+      <div className="mx-auto max-w-5xl">
+        <header className="px-3">
+          <h1 className="text-xl text-green-400">Paper books</h1>
+          <p className="mt-2 max-w-2xl text-gray-500">
+            Crypto books start with ${data.capital.toLocaleString()} each; weather and up/down books show ROI on stake. Returns are since each book&apos;s start
+            {asOf && `, as of ${asOf}`}. Open a strategy for its params, positions, history and trades.
+          </p>
+        </header>
+        {markets.size === 0 ? (
+          <p className="mt-10 px-3 text-gray-500">No paper runs recorded yet.</p>
+        ) : (
+          [...markets].map(([domain, books]) => <Market key={domain} domain={domain} books={books} info={info} curves={curves} />)
+        )}
+        {idle.length > 0 && <Idle idle={idle} />}
+      </div>
     </main>
   );
 }
