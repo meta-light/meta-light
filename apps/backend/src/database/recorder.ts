@@ -95,6 +95,34 @@ CREATE TABLE IF NOT EXISTS paper_fills (
   PRIMARY KEY (domain, strategy, t, asset, side)
 );
 
+CREATE TABLE IF NOT EXISTS paper_orders (
+  domain text NOT NULL,
+  strategy text NOT NULL,
+  market text NOT NULL,
+  outcome text NOT NULL,
+  label text NOT NULL,
+  side text NOT NULL,
+  t integer NOT NULL,
+  close_ms integer NOT NULL,
+  price real NOT NULL,
+  contracts real NOT NULL,
+  fee real NOT NULL,
+  edge real,
+  result integer,
+  pnl real,
+  settled_at integer,
+  PRIMARY KEY (domain, strategy, market, outcome)
+);
+
+CREATE TABLE IF NOT EXISTS paper_holdings (
+  domain text NOT NULL,
+  strategy text NOT NULL,
+  asset text NOT NULL,
+  quantity real NOT NULL,
+  updated_at integer NOT NULL,
+  PRIMARY KEY (domain, strategy, asset)
+);
+
 CREATE TABLE IF NOT EXISTS updown_books (
   asset text NOT NULL,
   open_ms integer NOT NULL,

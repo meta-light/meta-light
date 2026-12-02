@@ -50,7 +50,7 @@ describe('insertRows', () => {
 describe('recorder schema', () => {
   it('splits into idempotent statements', () => {
     const s = recorderStatements();
-    expect(s.length).toBe(8);
+    expect(s.length).toBe(10);
     for (const q of s) expect(q).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS/);
   });
 });

@@ -13,7 +13,6 @@ function fakeSql(stats: unknown[], positions: unknown[], tables: Record<string, 
     run: async () => {},
     all: async <T>(q: string) => {
       const table = q.match(/FROM (\w+)/)![1]!;
-      if (table === 'paper_weather_trades' && !tables[table]) throw new Error('no such table');
       return (table === 'paper_stats' ? stats : table === 'paper_positions' ? positions : (tables[table] ?? [])) as T[];
     },
   } as unknown as Sql;
@@ -44,12 +43,12 @@ describe('paperMonitor', () => {
 describe('paperDetail', () => {
   const catalog = { domain: 'weather', strategy: 'a', enabled: 0, note: 'off', params: '{"lo":0.02}', updated_at: 1 };
 
-  it('splits the all scope from per-venue scopes, parses params and reads weather trades', async () => {
+  it('splits the all scope from per-venue scopes, parses params and reads weather orders', async () => {
     const all = (day: string) => ({ ...stat('a', day, 0), domain: 'weather', scope: 'all', roi: 0.1, total_return: null });
     const d = await paperDetail(
       fakeSql([all('2026-11-30'), all('2026-12-01'), { ...all('2026-11-30'), scope: 'polymarket' }, { ...all('2026-12-01'), scope: 'polymarket' }], [], {
         paper_strategies: [catalog],
-        paper_weather_trades: [{ venue: 'polymarket', city: 'nyc', date: '2026-12-01', bucket: '40-41', side: 'no', t: 0, price: 0.9, contracts: 11, fee: 0, pnl: 1.1 }],
+        paper_orders: [{ label: 'nyc 2026-12-01 40-41', side: 'no', t: 0, price: 0.9, contracts: 11, fee: 0, pnl: 1.1 }],
       }),
       'weather',
       'a',
@@ -57,10 +56,10 @@ describe('paperDetail', () => {
     expect(d.info).toMatchObject({ enabled: false, note: 'off', params: { lo: 0.02 } });
     expect(d.history.map((s) => s.day)).toEqual(['2026-11-30', '2026-12-01']);
     expect(d.scopes).toMatchObject([{ scope: 'polymarket', day: '2026-12-01' }]);
-    expect(d.trades[0]).toMatchObject({ instrument: 'polymarket:nyc 2026-12-01 40-41', side: 'no', quantity: 11, pnl: 1.1 });
+    expect(d.trades[0]).toMatchObject({ instrument: 'nyc 2026-12-01 40-41', side: 'no', quantity: 11, pnl: 1.1 });
   });
 
-  it('returns no weather trades while their table is missing, and crypto fills without P&L', async () => {
+  it('returns no weather trades before any order, and crypto fills without P&L', async () => {
     expect((await paperDetail(fakeSql([], []), 'weather', 'a')).trades).toEqual([]);
     const fill = { t: '2026-12-01', asset: 'BTC-USD', side: 'buy', quantity: 0.1, price: 90_000, commission: 9 };
     const d = await paperDetail(fakeSql([], [], { paper_fills: [fill] }), 'crypto', 'a');

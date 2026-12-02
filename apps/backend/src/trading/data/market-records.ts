@@ -36,9 +36,10 @@ export interface SnapshotRow {
   quotes: string;
 }
 
-export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): WeatherEvent | null {
-  if (!e.results) return null;
-  const results = JSON.parse(e.results) as Record<string, 0 | 1>;
+/** With `open`, builds an unsettled event too, every bucket's result 0 until it settles. */
+export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[], open = false): WeatherEvent | null {
+  if (!e.results && !open) return null;
+  const results = e.results ? (JSON.parse(e.results) as Record<string, 0 | 1>) : null;
   const quotes = new Map<string, Quote[]>();
   for (const s of [...snapshots].sort((a, b) => a.t - b.t)) {
     for (const [id, [bid, ask]] of Object.entries(JSON.parse(s.quotes) as Record<string, BookTop>)) {
@@ -49,7 +50,7 @@ export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): W
   }
   const buckets: Bucket[] = [];
   for (const b of JSON.parse(e.buckets) as BucketRow[]) {
-    const result = results[b.id];
+    const result = results ? results[b.id] : 0;
     if (result == null) return null;
     buckets.push({
       id: b.id,
@@ -60,7 +61,7 @@ export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[]): W
       quotes: quotes.get(b.id) ?? [],
     });
   }
-  if (buckets.length < 2 || buckets.filter((b) => b.result === 1).length !== 1) return null;
+  if (buckets.length < 2 || (results && buckets.filter((b) => b.result === 1).length !== 1)) return null;
   return {
     venue: e.venue,
     market: e.city,

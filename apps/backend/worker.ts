@@ -1,5 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { DAILY_JOBS, FAST_JOBS, HOURLY_JOBS, runJobs } from './src/collect/collectors';
+import { WEATHER_FAST_JOBS, WEATHER_HOURLY_JOBS } from './src/collect/weather';
+import { enabled } from './src/env';
+import { settleWeather, writeOrderStats } from './src/trading/engine/live';
+import { settleUpdown, updownTick } from './src/trading/engine/live-updown';
 import { ensureRecorder } from './src/database/recorder';
 import type { Sql } from './src/database/sql';
 import { paperDetail, paperMonitor } from './src/paper/monitor';
@@ -15,9 +19,16 @@ interface Env {
 
 const FAST_CRON = '*/5 * * * *';
 const HOURLY_CRON = '7 * * * *';
-const PAPER_CRON = '30 12 * * *';
+const MINUTE_CRON = '* * * * *';
 const DAILY_CRON = '0 14 * * *';
-const CRON_JOBS = { [FAST_CRON]: FAST_JOBS, [HOURLY_CRON]: HOURLY_JOBS, [DAILY_CRON]: DAILY_JOBS };
+
+function cronJobs(cron: string) {
+  const weather = enabled('ENABLE_PAPER_WEATHER');
+  if (cron === FAST_CRON) return { ...FAST_JOBS, ...(weather && WEATHER_FAST_JOBS) };
+  if (cron === HOURLY_CRON) return { ...HOURLY_JOBS, ...(weather && WEATHER_HOURLY_JOBS) };
+  if (cron === DAILY_CRON) return DAILY_JOBS;
+  return {};
+}
 
 function d1Sql(db: D1Database): Sql {
   return {
@@ -101,17 +112,22 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
-    if (controller.cron === PAPER_CRON) {
-      const res = await env.BACKEND.getByName('backend').fetch('http://container/internal/paper', { method: 'POST' });
-      const body = await res.text();
-      console.log(`paper ${res.status}: ${body.slice(0, 2000)}`);
-      if (!res.ok) throw new Error(`paper run failed: ${res.status}`);
-      return;
-    }
     const sql = d1Sql(env.DB);
     await ensureRecorder(sql);
-    const jobs = CRON_JOBS[controller.cron] ?? {};
-    const results = await runJobs(sql, jobs, controller.scheduledTime);
+    const now = controller.scheduledTime;
+    if (controller.cron === MINUTE_CRON) {
+      if (enabled('ENABLE_PAPER_UPDOWN')) console.log(`updown ${await updownTick(sql, now)} orders`);
+      return;
+    }
+    const results = await runJobs(sql, cronJobs(controller.cron), now);
     for (const r of results) console.log(`${r.ok ? 'ok' : 'FAIL'} ${r.job} ${r.rows} rows ${r.ms}ms ${r.error ?? ''}`);
+    if (controller.cron !== HOURLY_CRON) return;
+    for (const [domain, settle] of [['updown', settleUpdown], ['weather', settleWeather]] as const) {
+      console.log(`${domain} settled ${await settle(sql, now)}, stats ${await writeOrderStats(sql, domain, now)}`);
+    }
+    // Runs after the collectors so the weather tick sees this hour's snapshots and settlements.
+    const res = await env.BACKEND.getByName('backend').fetch('http://container/internal/paper', { method: 'POST' });
+    console.log(`paper ${res.status}: ${(await res.text()).slice(0, 2000)}`);
+    if (!res.ok) throw new Error(`paper run failed: ${res.status}`);
   },
 };

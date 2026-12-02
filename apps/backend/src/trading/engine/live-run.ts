@@ -1,0 +1,27 @@
+import { insertRows, type Sql } from '../../database/sql';
+import { enabled } from '../../env';
+import { cryptoTick } from './live-crypto';
+import { weatherTick } from './live-weather';
+import { CATALOG_COLS, cryptoDomain, type PaperDomain } from './paper';
+import { updownDomain } from './paper-updown';
+import { weatherDomain } from './paper-weather';
+
+/** The container's hourly paper tick: weather and crypto trade here, Up/Down trades on the Worker's minute cron. */
+export async function runLive(sql: Sql, now = Date.now(), log: (msg: string) => void = () => {}): Promise<unknown> {
+  const report: Record<string, unknown> = {};
+  const notes = new Map<string, string>();
+  if (enabled('ENABLE_PAPER_WEATHER')) report.weather = await weatherTick(sql, now, log);
+  const crypto = await cryptoTick(sql, now, log);
+  for (const s of crypto.skipped) notes.set(`crypto:${s.strategy}`, s.reason);
+  report.crypto = crypto;
+  for (const d of [cryptoDomain, weatherDomain, updownDomain] as PaperDomain[]) {
+    await sql.run('DELETE FROM paper_strategies WHERE domain = ?', [d.id]);
+    await insertRows(
+      sql,
+      'paper_strategies',
+      CATALOG_COLS,
+      d.catalog().map((c) => [d.id, c.strategy, c.enabled ? 1 : 0, notes.get(`${d.id}:${c.strategy}`) ?? c.note, JSON.stringify(c.params), now]),
+    );
+  }
+  return report;
+}

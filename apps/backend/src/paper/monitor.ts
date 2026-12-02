@@ -106,9 +106,10 @@ export async function paperMonitor(sql: Sql): Promise<PaperMonitor> {
     `SELECT domain, strategy, day, since, trades, roi, total_return, hold_return, max_drawdown, sharpe, updated_at
      FROM paper_stats WHERE scope = 'all' ORDER BY domain, strategy, day`,
   );
-  const history = rows.map(toStat);
   const latest = new Map<string, PaperStat>();
-  for (const s of history) latest.set(`${s.domain}:${s.strategy}`, s);
+  for (const s of rows.map(toStat)) latest.set(`${s.domain}:${s.strategy}`, s);
+  // Live paper restarts `since`; rows from the replay before it belong to another run.
+  const history = rows.map(toStat).filter((s) => s.since === latest.get(`${s.domain}:${s.strategy}`)!.since);
   const positions = await sql.all<PaperPosition>(
     `SELECT domain, strategy, asset, weight, day FROM paper_positions ORDER BY domain, strategy, asset`,
   );
@@ -166,7 +167,7 @@ export async function paperDetail(sql: Sql, domain: string, strategy: string): P
     domain,
     strategy,
     info: info ?? null,
-    history: rows.filter((r) => r.scope === 'all').map(toStat),
+    history: rows.filter((r) => r.scope === 'all' && r.since === rows.findLast((x) => x.scope === 'all')?.since).map(toStat),
     scopes: [...last.values()].map((r) => ({ ...toStat(r), scope: r.scope! })).sort((a, b) => a.scope.localeCompare(b.scope)),
     positions,
     trades: await trades(sql, domain, strategy),
@@ -174,18 +175,14 @@ export async function paperDetail(sql: Sql, domain: string, strategy: string): P
 }
 
 async function trades(sql: Sql, domain: string, strategy: string): Promise<PaperTrade[]> {
-  if (domain === 'weather') {
-    // Only created while ENABLE_PAPER_WEATHER is on.
-    const rows = await sql
-      .all<{ venue: string; city: string; date: string; bucket: string; side: string; t: number; price: number; contracts: number; fee: number; pnl: number }>(
-        `SELECT venue, city, date, bucket, side, t, price, contracts, fee, pnl FROM paper_weather_trades
-         WHERE strategy = ? ORDER BY t DESC LIMIT ${MAX_TRADES}`,
-        [strategy],
-      )
-      .catch(() => []);
+  if (domain === 'weather' || domain === 'updown') {
+    const rows = await sql.all<{ t: number; label: string; side: string; price: number; contracts: number; fee: number; pnl: number | null }>(
+      `SELECT t, label, side, price, contracts, fee, pnl FROM paper_orders WHERE domain = ? AND strategy = ? ORDER BY t DESC LIMIT ${MAX_TRADES}`,
+      [domain, strategy],
+    );
     return rows.map((r) => ({
       t: new Date(r.t).toISOString(),
-      instrument: `${r.venue}:${r.city} ${r.date} ${r.bucket}`,
+      instrument: r.label,
       side: r.side,
       quantity: r.contracts,
       price: r.price,

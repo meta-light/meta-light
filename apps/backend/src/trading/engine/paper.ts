@@ -8,11 +8,12 @@ import { type FetchBars, runStrategy } from './run';
 import type { DataBar } from './data';
 import { weatherDomain, type WeatherPaperReport } from './paper-weather';
 import { updownDomain, type UpDownPaperReport } from './paper-updown';
+import { finite, isoDay, STAT_COLS, STAT_KEYS } from './live';
+
+export { finite, isoDay, STAT_COLS, STAT_KEYS };
 
 const DAY = 86_400_000;
 const CAPITAL = 100_000;
-
-export const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 export interface PaperReport {
   start: string;
@@ -98,23 +99,6 @@ export async function runPaper(
   return { start: ctx.start, day: ctx.day, ...reports } as PaperReport;
 }
 
-export const STAT_COLS = [
-  'domain',
-  'strategy',
-  'scope',
-  'day',
-  'since',
-  'trades',
-  'pnl',
-  'roi',
-  'total_return',
-  'hold_return',
-  'win_rate',
-  'max_drawdown',
-  'sharpe',
-  'updated_at',
-] as const;
-export const STAT_KEYS = ['domain', 'strategy', 'scope', 'day'];
 
 export const POSITION_COLS = ['domain', 'strategy', 'asset', 'day', 'weight', 'updated_at'] as const;
 
@@ -123,7 +107,7 @@ const FILL_KEYS = ['domain', 'strategy', 't', 'asset', 'side'];
 // Fast strategies fill every bar; the page only needs the recent tail, and each row is a D1 write.
 const MAX_FILLS = 500;
 
-const CATALOG_COLS = ['domain', 'strategy', 'enabled', 'note', 'params', 'updated_at'] as const;
+export const CATALOG_COLS = ['domain', 'strategy', 'enabled', 'note', 'params', 'updated_at'] as const;
 
 /** Non-zero weights (fraction of NAV, negative = short) on the run's last bar. */
 export function lastWeights(weights: { columns: readonly string[]; values: readonly (readonly number[])[] }): [string, number][] {
@@ -133,8 +117,6 @@ export function lastWeights(weights: { columns: readonly string[]; values: reado
     return w != null && Number.isFinite(w) && Math.abs(w) > 1e-9 ? [[a, w]] : [];
   });
 }
-
-export const finite = (x: number | null | undefined): number | null => (x != null && Number.isFinite(x) ? x : null);
 
 /** Top 10 by market cap that list on Binance and Hyperliquid, for strategies that rank across more coins than UNIVERSE. */
 export const BASKET = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'BNB-USD', 'DOGE-USD', 'ADA-USD', 'TRX-USD', 'AVAX-USD', 'LINK-USD'];
@@ -182,7 +164,7 @@ async function perpMaxLeverage(assets: readonly string[], log: (msg: string) => 
   }
 }
 
-const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => true, catalog: cryptoCatalog, run: paperCrypto };
+export const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => true, catalog: cryptoCatalog, run: paperCrypto };
 
 function cryptoCatalog(): StrategyInfo[] {
   return [...REGISTRY.values()].map((e) => {
