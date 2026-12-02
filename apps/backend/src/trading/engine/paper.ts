@@ -118,6 +118,8 @@ const PAPER_OFF: Record<string, string> = {
   'pairs-ratio-zscore': 'no edge on daily bars since 2020 (plan.md, 2026-12-01)',
   'intraday-30m-stop-breakout': 'lost 99.7% out of sample in the survey (plan.md, 2026-12-01)',
   'xs-momentum-neutral': 'no edge at 30, 90 or 180 day lookbacks on Binance since 2023-06 (plan.md, 2026-12-01)',
+  'intraday-1m-ema-scalp':
+    'its 1m replay since PAPER_START grows every day and alone took the run past 256 MiB; -83% in its first 16 days (plan.md, Paper RAM 2026-12-02)',
 };
 
 export function paperPlan(e: StrategyEntry): PaperPlan | string {
