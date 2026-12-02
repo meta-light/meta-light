@@ -1,5 +1,4 @@
 import { AwsClient } from 'aws4fetch';
-import type { Sql } from '../../database/sql';
 
 export interface KvStore {
   get(key: string): Promise<string | null>;
@@ -25,33 +24,6 @@ export function diskStore(dir: string): KvStore {
       const file = join(dir, `${key}.json`);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, value);
-    },
-  };
-}
-
-const PART_CHARS = 500_000;
-
-export function sqlStore(sql: Sql): KvStore {
-  return {
-    async get(key) {
-      const rows = await sql.all<{ part: number; parts: number; value: string }>(
-        'SELECT part, parts, value FROM fetch_cache WHERE key = ? ORDER BY part',
-        [key],
-      );
-      if (!rows.length || rows.length !== rows[0]!.parts) return null;
-      return rows.map((r) => r.value).join('');
-    },
-    async put(key, value) {
-      const parts = Math.max(1, Math.ceil(value.length / PART_CHARS));
-      await sql.run('DELETE FROM fetch_cache WHERE key = ?', [key]);
-      for (let i = 0; i < parts; i++) {
-        await sql.run('INSERT INTO fetch_cache (key, part, parts, value) VALUES (?, ?, ?, ?)', [
-          key,
-          i,
-          parts,
-          value.slice(i * PART_CHARS, (i + 1) * PART_CHARS),
-        ]);
-      }
     },
   };
 }
@@ -130,10 +102,10 @@ export function localStore(env: Record<string, string | undefined> = process.env
   return config ? layeredStore(disk, r2Store(r2Fetch(config))) : disk;
 }
 
-/** Prod has no disk: R2 when configured, else D1's `fetch_cache`. */
-export function prodStore(sql: Sql, env: Record<string, string | undefined> = process.env): KvStore {
+export function prodStore(env: Record<string, string | undefined> = process.env): KvStore {
   const config = r2Config(env);
-  return config ? r2Store(r2Fetch(config)) : sqlStore(sql);
+  if (!config) throw new Error('prod needs the R2 cache: set CLOUDFLARE_ACCOUNT_ID, R2_CACHE_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY');
+  return r2Store(r2Fetch(config));
 }
 
 let current: KvStore | null = null;
