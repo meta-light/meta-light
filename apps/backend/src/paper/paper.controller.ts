@@ -14,7 +14,7 @@ export class PaperController {
     this.running ??= (async () => {
       const sql = restSql();
       await ensureRecorder(sql);
-      setStore(prodStore(sql));
+      setStore(prodStore());
       return runLive(sql, Date.now(), (m) => console.log(m));
     })().finally(() => {
       this.running = null;

@@ -2,14 +2,6 @@ import { enabled } from '../env';
 import type { Sql } from './sql';
 
 export const RECORDER_SQL = `
-CREATE TABLE IF NOT EXISTS fetch_cache (
-  key text NOT NULL,
-  part integer NOT NULL,
-  parts integer NOT NULL,
-  value text NOT NULL,
-  PRIMARY KEY (key, part)
-);
-
 CREATE TABLE IF NOT EXISTS hl_perp_ctx (
   coin text NOT NULL,
   t integer NOT NULL,

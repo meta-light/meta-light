@@ -9,7 +9,7 @@ async function main(): Promise<void> {
   const sql = restSql();
   await ensureRecorder(sql);
   if (cmd === 'paper') {
-    setStore(prodStore(sql));
+    setStore(prodStore());
     const report = await runPaper(sql, Date.now(), (m) => console.log(m));
     console.log(JSON.stringify(report, null, 2));
     return;

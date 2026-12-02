@@ -1,6 +1,5 @@
 import { insertRows, MAX_PARAMS, type Sql, upsert } from '../database/sql';
 import { recorderStatements } from '../database/recorder';
-import { sqlStore } from '../trading/data/store';
 import { runJobs } from './collectors';
 import { type MergeMining, saveNock } from './nock';
 import { summarize } from './updown';
@@ -50,7 +49,7 @@ describe('insertRows', () => {
 describe('recorder schema', () => {
   it('splits into idempotent statements', () => {
     const s = recorderStatements();
-    expect(s.length).toBe(10);
+    expect(s.length).toBe(9);
     for (const q of s) expect(q).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS/);
   });
 });
@@ -67,29 +66,6 @@ describe('updown book summary', () => {
       askDepth: 873,
     });
     expect(summarize({ bids: [], asks: [] })).toEqual({ bestBid: null, bestAsk: null, bidSize: 0, askSize: 0, bidDepth: 0, askDepth: 0 });
-  });
-});
-
-describe('sqlStore', () => {
-  it('splits large values into parts and reassembles them', async () => {
-    const sql = fakeSql();
-    const value = 'x'.repeat(1_200_000);
-    await sqlStore(sql).put('k', value);
-    const inserts = sql.calls.filter((c) => c.query.startsWith('INSERT'));
-    expect(sql.calls[0]!.query).toMatch(/^DELETE FROM fetch_cache/);
-    expect(inserts.map((c) => [c.params[1], c.params[2]])).toEqual([
-      [0, 3],
-      [1, 3],
-      [2, 3],
-    ]);
-    const rows = inserts.map((c) => ({ part: c.params[1], parts: c.params[2], value: c.params[3] }));
-    expect(await sqlStore(fakeSql({ SELECT: rows })).get('k')).toBe(value);
-  });
-
-  it('treats a partial write as a miss', async () => {
-    const rows = [{ part: 0, parts: 2, value: 'a' }];
-    expect(await sqlStore(fakeSql({ SELECT: rows })).get('k')).toBeNull();
-    expect(await sqlStore(fakeSql()).get('k')).toBeNull();
   });
 });
 

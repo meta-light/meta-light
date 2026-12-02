@@ -71,11 +71,8 @@ describe('store selection', () => {
     expect(r2Config({ ...ENV, R2_SECRET_ACCESS_KEY: '' })).toBeNull();
   });
 
-  it('prod falls back to fetch_cache without R2', async () => {
-    const queries: string[] = [];
-    const sql = { run: async (q: string) => void queries.push(q), all: async <T>(q: string) => (queries.push(q), [] as T[]) };
-    expect(await prodStore(sql, {}).get('k')).toBeNull();
-    expect(queries[0]).toContain('fetch_cache');
+  it('prod refuses to run without R2', () => {
+    expect(() => prodStore({})).toThrow(/R2/);
   });
 });
 
