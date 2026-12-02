@@ -60,7 +60,7 @@ export class BackendContainer extends DurableObject<Env> {
     if (!container.running) {
       container.start({
         image: container.images.base,
-        instance: 'lite',
+        instance: 'basic',
         enableInternet: true,
         env: containerEnv(this.env),
       });
