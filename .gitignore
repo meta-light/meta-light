@@ -43,3 +43,5 @@ skills/job-scout/data/*
 !skills/job-scout/data/.gitkeep
 skills/job-scout/scripts/__pycache__/
 *.pyc
+*/nick-carpinito-background.md
+*/application-profile.md
