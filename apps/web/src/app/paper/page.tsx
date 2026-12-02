@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { href, key, load, pct, Spark, Status, summary, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from './shared';
+import { href, key, load, pct, summary, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from './format';
+import { Spark, Status } from './shared';
 
 export const dynamic = 'force-dynamic';
 
