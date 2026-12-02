@@ -40,8 +40,12 @@
       "database_id": "e841a129-90ea-4c93-af10-986951c62ae9"
     }
   ],
+  "vars": {
+    "ENABLE_PAPER_WEATHER": "true",
+    "ENABLE_PAPER_UPDOWN": "true"
+  },
   "triggers": {
-    "crons": ["*/5 * * * *", "7 * * * *", "30 12 * * *", "0 14 * * *"]
+    "crons": ["* * * * *", "*/5 * * * *", "7 * * * *", "0 14 * * *"]
   },
   "exports": {
     "BackendContainer": {

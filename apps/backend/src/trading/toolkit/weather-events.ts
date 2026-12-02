@@ -1,6 +1,6 @@
 import type { Venue } from '../data/venues';
 import { EventView, type FillParams, type MarketEvent, type Outcome, type Strategy } from '../engine/events';
-import { bucketProbs, decisionMs, predictor, residuals, type CityData, type Lead, type ModelParams } from './forecast-model';
+import { bucketProbs, decisionMs, predictor, residuals, unit, type CityData, type Lead, type ModelParams } from './forecast-model';
 
 /** A daily-high range in °F; open ends are ±Infinity. */
 export interface Bucket extends Outcome {
@@ -36,7 +36,7 @@ export class ForecastView extends EventView<WeatherEvent> {
       const res = pred ? residuals(this.data, this.event.date, lead, this.model, this.residualMemo) : [];
       this.probsMemo.set(
         lead,
-        pred && res.length >= this.model.minResiduals ? bucketProbs(this.event.outcomes, pred, res, this.model.bandwidth) : null,
+        pred && res.length >= this.model.minResiduals ? bucketProbs(this.event.outcomes, pred, res, this.model.bandwidth, unit(pred, this.model)) : null,
       );
     }
     return this.probsMemo.get(lead)!;

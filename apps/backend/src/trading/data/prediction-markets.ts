@@ -43,6 +43,7 @@ export interface GammaMarket {
   groupItemTitle?: string;
   outcomePrices?: string;
   clobTokenIds?: string;
+  conditionId?: string;
   feesEnabled?: boolean;
   feeSchedule?: { rate?: number } | null;
 }

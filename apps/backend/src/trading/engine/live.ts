@@ -1,0 +1,138 @@
+import { insertRows, type Sql, upsert } from '../../database/sql';
+import { fill, type FillParams, type MarketEvent, type Order, stats, type Trade } from './events';
+
+export const STAT_COLS = [
+  'domain',
+  'strategy',
+  'scope',
+  'day',
+  'since',
+  'trades',
+  'pnl',
+  'roi',
+  'total_return',
+  'hold_return',
+  'win_rate',
+  'max_drawdown',
+  'sharpe',
+  'updated_at',
+] as const;
+export const STAT_KEYS = ['domain', 'strategy', 'scope', 'day'];
+
+export const finite = (x: number | null | undefined): number | null => (x != null && Number.isFinite(x) ? x : null);
+
+export const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+const ORDER_COLS = ['domain', 'strategy', 'market', 'outcome', 'label', 'side', 't', 'close_ms', 'price', 'contracts', 'fee', 'edge'] as const;
+
+/**
+ * Prices each order at the quote the strategy saw and records it. The key is one order per strategy, event and outcome,
+ * so an order a later check repeats is dropped, as the backtest only fills a strategy's first qualifying check.
+ */
+export async function recordOrders(
+  sql: Sql,
+  domain: string,
+  strategy: string,
+  ev: MarketEvent,
+  marketId: string,
+  orders: readonly Order[],
+  fills: FillParams,
+): Promise<number> {
+  const rows = orders.flatMap((o) => {
+    // fill() also settles; the outcome's result is a placeholder until the event resolves, so only its pricing is kept.
+    const t = fill(strategy, ev, o, fills);
+    return t ? [[domain, strategy, marketId, o.outcome.id, `${ev.market} ${ev.date} ${o.outcome.label}`, o.side, o.t, ev.closeMs, t.price, t.contracts, t.fee, t.edge ?? null]] : [];
+  });
+  return insertRows(sql, 'paper_orders', ORDER_COLS, rows, 'ON CONFLICT (domain, strategy, market, outcome) DO NOTHING');
+}
+
+interface OpenOrder {
+  strategy: string;
+  market: string;
+  outcome: string;
+  side: string;
+  price: number;
+  contracts: number;
+  fee: number;
+}
+
+/** Settles the domain's closed orders whose market `resolve` can answer; a market it returns null for stays open. */
+export async function settleOrders(
+  sql: Sql,
+  domain: string,
+  now: number,
+  resolve: (market: string) => Promise<Record<string, 0 | 1> | null>,
+): Promise<number> {
+  const open = await sql.all<OpenOrder>(
+    'SELECT strategy, market, outcome, side, price, contracts, fee FROM paper_orders WHERE domain = ? AND result IS NULL AND close_ms <= ?',
+    [domain, now],
+  );
+  const results = new Map<string, Record<string, 0 | 1> | null>();
+  let settled = 0;
+  for (const o of open) {
+    if (!results.has(o.market)) results.set(o.market, await resolve(o.market).catch(() => null));
+    const result = results.get(o.market)?.[o.outcome];
+    if (result == null) continue;
+    const won = (o.side === 'yes') === (result === 1);
+    const pnl = Math.round(((won ? o.contracts : 0) - o.contracts * o.price - o.fee) * 10000) / 10000;
+    await sql.run(
+      'UPDATE paper_orders SET result = ?, pnl = ?, settled_at = ? WHERE domain = ? AND strategy = ? AND market = ? AND outcome = ?',
+      [result, pnl, now, domain, o.strategy, o.market, o.outcome],
+    );
+    settled++;
+  }
+  return settled;
+}
+
+interface SettledOrder {
+  strategy: string;
+  market: string;
+  label: string;
+  side: 'yes' | 'no';
+  t: number;
+  close_ms: number;
+  price: number;
+  contracts: number;
+  fee: number;
+  result: 0 | 1;
+  pnl: number;
+}
+
+/** Today's `paper_stats` row per strategy from its settled orders; `since` is the day of its first order. */
+export async function writeOrderStats(sql: Sql, domain: string, now: number): Promise<number> {
+  const rows = await sql.all<SettledOrder>(
+    'SELECT strategy, market, label, side, t, close_ms, price, contracts, fee, result, pnl FROM paper_orders WHERE domain = ? AND result IS NOT NULL',
+    [domain],
+  );
+  const firsts = await sql.all<{ strategy: string; first: number }>('SELECT strategy, MIN(t) AS first FROM paper_orders WHERE domain = ? GROUP BY strategy', [domain]);
+  const byStrategy = new Map<string, Trade[]>(firsts.map((f) => [f.strategy, []]));
+  for (const r of rows) {
+    byStrategy.get(r.strategy)?.push({
+      strategy: r.strategy,
+      venue: 'polymarket',
+      market: r.market,
+      date: isoDay(r.close_ms),
+      outcome: r.label,
+      side: r.side,
+      t: r.t,
+      price: r.price,
+      contracts: r.contracts,
+      fee: r.fee,
+      pnl: r.pnl,
+      won: (r.side === 'yes') === (r.result === 1),
+    });
+  }
+  const day = isoDay(now);
+  const stat = firsts.map((f) => {
+    const s = stats(byStrategy.get(f.strategy)!);
+    return [domain, f.strategy, 'all', day, isoDay(f.first), s.trades, finite(s.pnl), finite(s.roi), null, null, finite(s.winRate), finite(s.maxDrawdown), finite(s.sharpe), now];
+  });
+  return insertRows(sql, 'paper_stats', STAT_COLS, stat, upsert(STAT_KEYS, STAT_COLS));
+}
+
+/** Settles closed weather orders from the recorder's settled results, which `weather:settle` fills in hourly. */
+export const settleWeather = (sql: Sql, now: number): Promise<number> =>
+  settleOrders(sql, 'weather', now, async (eventId) => {
+    const [row] = await sql.all<{ results: string | null }>("SELECT results FROM weather_events WHERE venue = 'polymarket' AND event_id = ?", [eventId]);
+    return row?.results ? (JSON.parse(row.results) as Record<string, 0 | 1>) : null;
+  });

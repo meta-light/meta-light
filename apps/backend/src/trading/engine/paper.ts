@@ -7,17 +7,20 @@ import { REGISTRY, type StrategyEntry } from './registry';
 import { type FetchBars, runStrategy } from './run';
 import type { DataBar } from './data';
 import { weatherDomain, type WeatherPaperReport } from './paper-weather';
+import { updownDomain, type UpDownPaperReport } from './paper-updown';
+import { finite, isoDay, STAT_COLS, STAT_KEYS } from './live';
+
+export { finite, isoDay, STAT_COLS, STAT_KEYS };
 
 const DAY = 86_400_000;
 const CAPITAL = 100_000;
-
-export const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 export interface PaperReport {
   start: string;
   day: string;
   crypto: { strategies: number; skipped: { strategy: string; reason: string }[] };
   weather?: WeatherPaperReport;
+  updown?: UpDownPaperReport;
 }
 
 export const PAPER_START = '2026-11-16';
@@ -36,16 +39,29 @@ export interface DomainResult<R> {
   stats: unknown[][];
   /** Replaces the domain's `paper_positions` rows when set; domains without positions leave the table alone. */
   positions?: unknown[][];
+  /** Replaces the domain's `paper_fills` rows, in {@link FILL_COLS} order. */
+  fills?: unknown[][];
+  /** Strategies that did not run this time, noted against their catalog entry. */
+  skipped?: { strategy: string; reason: string }[];
+}
+
+export interface StrategyInfo {
+  strategy: string;
+  enabled: boolean;
+  note: string | null;
+  params: object;
 }
 
 export interface PaperDomain<R = unknown> {
   id: string;
   enabled(): boolean;
+  /** Every strategy the domain could paper trade, including those it leaves out. */
+  catalog(): StrategyInfo[];
   run(ctx: PaperContext): Promise<DomainResult<R>>;
 }
 
-// Built per call: paper-weather imports from this module, so a top-level list could see weatherDomain uninitialized.
-const paperDomains = (): PaperDomain[] => [cryptoDomain, weatherDomain];
+// Built per call: paper-weather and paper-updown import from this module, so a top-level list could see weatherDomain uninitialized.
+const paperDomains = (): PaperDomain[] => [cryptoDomain, weatherDomain, updownDomain];
 
 export async function runPaper(
   sql: Sql,
@@ -57,37 +73,41 @@ export async function runPaper(
   log(`paper: ${ctx.start}..${ctx.day}`);
   const reports: Record<string, unknown> = {};
   for (const d of domains) {
-    if (!d.enabled()) continue;
-    const { report, stats, positions } = await d.run(ctx);
-    await insertRows(sql, 'paper_stats', STAT_COLS, stats, upsert(STAT_KEYS, STAT_COLS));
-    if (positions) {
-      await sql.run('DELETE FROM paper_positions WHERE domain = ?', [d.id]);
-      await insertRows(sql, 'paper_positions', POSITION_COLS, positions);
+    const notes = new Map<string, string>();
+    if (d.enabled()) {
+      const { report, stats, positions, fills, skipped = [] } = await d.run(ctx);
+      await insertRows(sql, 'paper_stats', STAT_COLS, stats, upsert(STAT_KEYS, STAT_COLS));
+      if (positions) {
+        await sql.run('DELETE FROM paper_positions WHERE domain = ?', [d.id]);
+        await insertRows(sql, 'paper_positions', POSITION_COLS, positions);
+      }
+      if (fills) {
+        await sql.run('DELETE FROM paper_fills WHERE domain = ?', [d.id]);
+        await insertRows(sql, 'paper_fills', FILL_COLS, fills, upsert(FILL_KEYS, FILL_COLS));
+      }
+      for (const s of skipped) notes.set(s.strategy, s.reason);
+      reports[d.id] = report;
     }
-    reports[d.id] = report;
+    await sql.run('DELETE FROM paper_strategies WHERE domain = ?', [d.id]);
+    await insertRows(
+      sql,
+      'paper_strategies',
+      CATALOG_COLS,
+      d.catalog().map((c) => [d.id, c.strategy, c.enabled ? 1 : 0, notes.get(c.strategy) ?? c.note, JSON.stringify(c.params), now]),
+    );
   }
   return { start: ctx.start, day: ctx.day, ...reports } as PaperReport;
 }
 
-export const STAT_COLS = [
-  'domain',
-  'strategy',
-  'scope',
-  'day',
-  'since',
-  'trades',
-  'pnl',
-  'roi',
-  'total_return',
-  'hold_return',
-  'win_rate',
-  'max_drawdown',
-  'sharpe',
-  'updated_at',
-] as const;
-export const STAT_KEYS = ['domain', 'strategy', 'scope', 'day'];
 
 export const POSITION_COLS = ['domain', 'strategy', 'asset', 'day', 'weight', 'updated_at'] as const;
+
+export const FILL_COLS = ['domain', 'strategy', 't', 'asset', 'side', 'quantity', 'price', 'commission'] as const;
+const FILL_KEYS = ['domain', 'strategy', 't', 'asset', 'side'];
+// Fast strategies fill every bar; the page only needs the recent tail, and each row is a D1 write.
+const MAX_FILLS = 500;
+
+export const CATALOG_COLS = ['domain', 'strategy', 'enabled', 'note', 'params', 'updated_at'] as const;
 
 /** Non-zero weights (fraction of NAV, negative = short) on the run's last bar. */
 export function lastWeights(weights: { columns: readonly string[]; values: readonly (readonly number[])[] }): [string, number][] {
@@ -97,8 +117,6 @@ export function lastWeights(weights: { columns: readonly string[]; values: reado
     return w != null && Number.isFinite(w) && Math.abs(w) > 1e-9 ? [[a, w]] : [];
   });
 }
-
-export const finite = (x: number | null | undefined): number | null => (x != null && Number.isFinite(x) ? x : null);
 
 /** Top 10 by market cap that list on Binance and Hyperliquid, for strategies that rank across more coins than UNIVERSE. */
 export const BASKET = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD', 'BNB-USD', 'DOGE-USD', 'ADA-USD', 'TRX-USD', 'AVAX-USD', 'LINK-USD'];
@@ -146,7 +164,31 @@ async function perpMaxLeverage(assets: readonly string[], log: (msg: string) => 
   }
 }
 
-const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => true, run: paperCrypto };
+export const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => true, catalog: cryptoCatalog, run: paperCrypto };
+
+function cryptoCatalog(): StrategyInfo[] {
+  return [...REGISTRY.values()].map((e) => {
+    const plan = paperPlan(e);
+    const c = e.config;
+    const on = typeof plan !== 'string';
+    return {
+      strategy: e.id,
+      enabled: on,
+      note: on ? null : plan,
+      params: {
+        mode: e.mode,
+        interval: c.granularity ?? '1d',
+        source: on ? plan.source : c.source,
+        assets: on ? plan.assets : c.instruments,
+        ...(c.params && { params: c.params }),
+        ...(c.rebalancePolicy && { rebalancePolicy: c.rebalancePolicy }),
+        ...(c.riskModel && { riskModel: c.riskModel }),
+        ...(c.maxPositionSize != null && { maxPositionSize: c.maxPositionSize }),
+        ...(c.indicators.length && { indicators: c.indicators }),
+      },
+    };
+  });
+}
 
 async function paperCrypto({ sql, start, day: end, now, log }: PaperContext): Promise<DomainResult<PaperReport['crypto']>> {
   const skipped: { strategy: string; reason: string }[] = [];
@@ -154,6 +196,7 @@ async function paperCrypto({ sql, start, day: end, now, log }: PaperContext): Pr
   const fetchOpenInterest = recordedOpenInterest((q, p) => sql.all(q, p));
   const rows: unknown[][] = [];
   const positions: unknown[][] = [];
+  const fills: unknown[][] = [];
   for (const e of REGISTRY.values()) {
     const plan = paperPlan(e);
     if (typeof plan === 'string') {
@@ -208,11 +251,14 @@ async function paperCrypto({ sql, start, day: end, now, log }: PaperContext): Pr
         now,
       ]);
       for (const [asset, w] of lastWeights(result.weights)) positions.push(['crypto', e.id, asset, end, w, now]);
+      for (const f of sliced.fills.slice(-MAX_FILLS)) {
+        fills.push(['crypto', e.id, f.timestamp, f.instrument, f.side, f.quantity, f.fillPrice, f.commission]);
+      }
       log(`  crypto ${e.id} (${interval}): ${(s.totalReturn * 100).toFixed(2)}% vs hold ${(s.holdReturn * 100).toFixed(2)}%`);
       for (const w of warnings) log(`    ${w}`);
     } catch (err) {
       skipped.push({ strategy: e.id, reason: `error: ${(err as Error).message}` });
     }
   }
-  return { report: { strategies: rows.length, skipped }, stats: rows, positions };
+  return { report: { strategies: rows.length, skipped }, stats: rows, positions, fills, skipped };
 }
