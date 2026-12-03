@@ -26,7 +26,7 @@ async function listedPerps(): Promise<string[]> {
 const coins = values.coins?.split(',') ?? (await listedPerps());
 const coinalyze = values.source === 'coinalyze';
 if (!coinalyze && values.source !== '0xarchive') throw new Error(`--source must be 0xarchive or coinalyze`);
-const depthDays = coinalyze ? 120 : Number(process.env.OXARCHIVE_DEPTH_DAYS ?? 30);
+const depthDays = coinalyze ? 120 : Number(30);
 const end = Math.floor(Date.now() / DAY) * DAY;
 const start = values.start ? Date.parse(values.start) : end - depthDays * DAY;
 const fetchOi = coinalyze ? fetchCoinalyzeOpenInterest() : fetchArchivedOpenInterest();

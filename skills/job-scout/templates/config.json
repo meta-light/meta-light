@@ -246,6 +246,7 @@
   "keyword_points": 3,
   "keyword_cap": 15,
   "tg_max_pages": 10,
+  "listing_max_pages": 25,
   "non_crypto_signal": [
     "artificial intelligence",
     "\\bai\\b",

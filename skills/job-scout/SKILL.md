@@ -66,7 +66,7 @@ Write the result rows as a JSON array to `$OUT/existing.json`. If there is no No
 ```bash
 python3 -I <skill>/scripts/scout.py run --boards <skill>/data/boards.txt --channels <skill>/data/channels.txt --existing $OUT/existing.json --out $OUT
 ```
-Takes a few minutes. Channels are scraped in the same run (public `t.me/s/<name>` preview, paginated until `max_age_days` or `tg_max_pages`). `--only <substr>` limits to matching boards and channels; `--include-seen` ignores seen-state; `--no-channels` skips Telegram.
+Takes a few minutes. Channels are scraped in the same run (public `t.me/s/<name>` preview, paginated until a previously seen post or job URL, `max_age_days`, or `tg_max_pages`). `--only <substr>` limits to matching boards and channels; `--include-seen` ignores seen-state and so does not stop early; `--no-channels` skips Telegram.
 Outputs `candidates.json` (ranked, one per company, with `also_open` alternates, `years_required`, `years_snippets`, `flags`, and a `description` excerpt), `unqualified.json` (dropped by the qualification check, with the reason), `summary.md` and `board_status.json`.
 
 The qualification check fetches each surviving posting through the ATS APIs and drops it if any of these hold. The thresholds are in `config.json` under `qualification`.
@@ -78,8 +78,9 @@ The qualification check fetches each surviving posting through the ATS APIs and 
 How it scrapes:
 - **Getro** boards (most VC boards): SSR only shows 20 jobs, so it runs each keyword in `getro_queries` via `?q=`.
 - **Ashby / Greenhouse / Lever / Workable / Gem** URLs: public JSON APIs.
+- **web3.career** listings: HTML pages, newest first. Walks `?page=` until a previously seen job in the date order (pinned older ads above newer rows do not count), or until `max_age_days` or `listing_max_pages`. Same-day rows after that job are kept. ATS boards and Getro are not paged this way: those return a full list, and seen URLs are dropped after the fetch.
 - **Other careers pages**: follows embedded ATS links (e.g. a portfolio page).
-- **Telegram**: public channels in `data/channels.txt`. Digest lines (`Company is hiring Title`) and structured posts (`Title` / `at Company` / location / apply link) become jobs, tagged `tg:<channel>`, with crypto context set. Private `t.me/c/` and `t.me/+` links are listed as `tg-private` and are not fetched. Do not log in or bypass that.
+- **Telegram**: public channels in `data/channels.txt`. Digest lines (`Company is hiring Title`) and structured posts (`Title` / `at Company` / location / apply link) become jobs, tagged `tg:<channel>`, with crypto context set. Paging stops at a previously seen post or job URL, `max_age_days`, or `tg_max_pages`. Private `t.me/c/` and `t.me/+` links are listed as `tg-private` and are not fetched. Do not log in or bypass that.
 - **Consider**-powered boards need a CSRF session for their API and are **not** scraped. They're listed under "Boards needing manual check", and step 2b covers them. Don't try to bypass the CSRF.
 
 Paycom, TrueUp (Cloudflare; Firecrawl works, but only ~10 listings are public) and similar pages need Puppeteer or Firecrawl.
@@ -102,7 +103,7 @@ Do this on every run unless the context file says not to. The scripted boards al
 The crypto Consider boards were mapped on Nov 12 2026; the results are the "Crypto ATS boards mapped from Consider" block in `boards.txt`. Not yet mapped: the large generalist boards jobs.bvp.com, jobs.gv.com and jobs.lsvp.com. Retry `apply.workable.com/hextrust` if it returns 429. Companies with no public ATS (Worldcoin, Wintermute, Gnosis, Celestia, Berachain, Scroll, Taiko, Livepeer, Obol, Drift, Certora, Fordefi, deBridge, RISC Zero, Sygnum and others) need a Firecrawl scrape of the Consider `/jobs/<slug>` page; do that for high-value ones only.
 
 **Other manual boards.** Firecrawl-scrape each with `formats: ["markdown"]`, `onlyMainContent: true` (1 credit), or `["links"]` for JS-heavy careers pages. Large results are saved to a file; parse them with `python3 -I` instead of reading them whole. Notes from Nov 12 2026:
-- Worth scraping every run: `cryptocurrencyjobs.co/remote/` (check the age column, many listings are 20+ weeks old), `web3.career/research-jobs` and `web3.career/product-manager-jobs`, `talent.yzilabs.com` (mostly Asia-based; `?page=` is ignored, so paginate with the headless browser by clicking "Next →", then curl each `/jobs/<id>` page, which is server-rendered). Never call its `POST /api/jobs` (that posts a job).
+- Worth scraping every run: `cryptocurrencyjobs.co/remote/` (check the age column, many listings are 20+ weeks old; the HTML has no job links, so this stays manual), `talent.yzilabs.com` (mostly Asia-based; `?page=` is ignored and Next is a button, so paginate with the headless browser by clicking "Next →", then curl each `/jobs/<id>` page, which is server-rendered). Never call its `POST /api/jobs` (that posts a job). `web3.career` is scripted: do not Firecrawl it unless the run reports `web3` with `stop=empty` or an error.
 - `talent.dao5.com` is a company directory with no job listings. `typhoncap.com` and `ascensiveassets.com` have no real openings. `bitwiseinvestments.com/careers` renders empty and has no public ATS. CoinShares is Teamtailor (`careers.coinshares.com/jobs`, ops/data/sales only).
 - `mgmtboston.com/boston-tech-big-board` is a company directory. Use it to find Boston companies to add as ATS boards, not as a job list.
 
@@ -166,7 +167,7 @@ Brief summary covering:
 - Firecrawl credits used this run.
 
 ## Tuning
-Edit `config.json`, not the script: `tiers` (title regex → points), `exclude_titles`, `exclude_seniority`, `exclude_senior_pm`, `location`, `keywords`, `crypto_boards` (host substrings treated as crypto context), `applied_companies`, `max_age_days`, `min_score`, `max_candidates`, `getro_queries`. When the user reports a miss or a bad match, adjust the relevant regex and re-run with `--only` on that board to confirm.
+Edit `config.json`, not the script: `tiers` (title regex → points), `exclude_titles`, `exclude_seniority`, `exclude_senior_pm`, `location`, `keywords`, `crypto_boards` (host substrings treated as crypto context), `applied_companies`, `max_age_days`, `min_score`, `max_candidates`, `getro_queries`, `listing_max_pages`, `tg_max_pages`. When the user reports a miss or a bad match, adjust the relevant regex and re-run with `--only` on that board to confirm.
 
 ## Pruning boards
 Keep boards that can list roles matching the location rule in the background file. About once a month, or when a board keeps producing nothing, audit them:
