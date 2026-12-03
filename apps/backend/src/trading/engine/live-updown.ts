@@ -44,20 +44,29 @@ async function btc1s(from: number, to: number): Promise<PriceSeries> {
   return pages.flat().flatMap((k): [number, number][] => (k[0] + 1000 <= to ? [[k[0] + 1000, +k[4]]] : []));
 }
 
-/**
- * Runs once a minute: for each check time of the live strategies that falls in this minute, waits for it, reads the Up
- * book and the reference feed as they stand, and records what the strategies buy. A strategy checking earlier in the
- * event sees no quote for those checks, so each check decides only on what is known at it.
- */
-export async function updownTick(sql: Sql, minuteStart: number): Promise<number> {
-  const strategies = updownLineup().filter((s) => UPDOWN_LIVE.includes(s.name));
-  const checks = [...new Set(strategies.flatMap((s) => (s.params as FairValueRule | undefined)?.checks ?? []))];
-  const openMs = Math.floor(minuteStart / PERIOD_MS) * PERIOD_MS;
-  const closeMs = openMs + PERIOD_MS;
-  const due = checks
+const liveStrategies = () => updownLineup().filter((s) => UPDOWN_LIVE.includes(s.name));
+
+/** The live strategies' check times that fall in the minute starting at `minuteStart`, in order. */
+export function updownChecks(minuteStart: number): number[] {
+  const checks = new Set(liveStrategies().flatMap((s) => (s.params as FairValueRule | undefined)?.checks ?? []));
+  const closeMs = Math.floor(minuteStart / PERIOD_MS) * PERIOD_MS + PERIOD_MS;
+  return [...checks]
     .map((c) => closeMs - c * 1000)
     .filter((t) => t >= minuteStart && t < minuteStart + MIN)
     .sort((a, b) => a - b);
+}
+
+/**
+ * Runs in the container, because Binance answers 403 to the Worker. For each check time of the live strategies that
+ * falls in this minute, waits for it, reads the Up book and the reference feed as they stand, and records what the
+ * strategies buy. A strategy checking earlier in the event sees no quote for those checks, so each check decides only
+ * on what is known at it.
+ */
+export async function updownTick(sql: Sql, minuteStart: number): Promise<number> {
+  const strategies = liveStrategies();
+  const openMs = Math.floor(minuteStart / PERIOD_MS) * PERIOD_MS;
+  const closeMs = openMs + PERIOD_MS;
+  const due = updownChecks(minuteStart);
   if (!due.length) return 0;
 
   const slug = `btc-updown-15m-${openMs / 1000}`;

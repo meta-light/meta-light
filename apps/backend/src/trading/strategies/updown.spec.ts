@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FILL, fill } from '../engine/events';
 import { DEFAULT_REF, settleUp, UpDownView, type PriceSeries, type UpDownEvent } from '../toolkit/updown-events';
-import { UPDOWN_LIVE } from '../engine/live-updown';
+import { UPDOWN_LIVE, updownChecks } from '../engine/live-updown';
 import { BASE_FAIR, fairValue, updownLineup } from './binaries/updown';
 
 const S = 1000;
@@ -67,4 +67,14 @@ describe('fairValue', () => {
       expect(updownLineup().find((s) => s.name === name)?.params).toHaveProperty('checks.0');
     }
   });
+});
+
+it('every live check time falls in exactly one minute of the event', () => {
+  const open = Date.parse('2026-12-03T15:15:00Z');
+  const perMinute = Array.from({ length: 15 }, (_, i) => updownChecks(open + i * 60_000));
+  const wanted = updownLineup()
+    .filter((s) => UPDOWN_LIVE.includes(s.name))
+    .flatMap((s) => (s.params as { checks: number[] }).checks.map((c) => open + 900_000 - c * 1000));
+  expect(perMinute.flat()).toEqual([...new Set(wanted)].sort((a, b) => a - b));
+  perMinute.forEach((ts, i) => ts.forEach((t) => expect(Math.floor((t - open) / 60_000)).toBe(i)));
 });

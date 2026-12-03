@@ -4,7 +4,7 @@ import { WEATHER_FAST_JOBS, WEATHER_HOURLY_JOBS } from './src/collect/weather';
 import { ENABLED } from './src/trading/core/config';
 import { settleWeather, writeOrderStats } from './src/trading/engine/live';
 import { p0Tick } from './src/trading/engine/live-p0';
-import { settleUpdown, updownTick } from './src/trading/engine/live-updown';
+import { settleUpdown, updownChecks } from './src/trading/engine/live-updown';
 import { ensureRecorder } from './src/database/recorder';
 import type { Sql } from './src/database/sql';
 import { paperDetail, paperMonitor } from './src/paper/monitor';
@@ -117,7 +117,13 @@ export default {
     await ensureRecorder(sql);
     const now = controller.scheduledTime;
     if (controller.cron === MINUTE_CRON) {
-      if (ENABLED.paperUpdown) console.log(`updown ${await updownTick(sql, now)} orders`);
+      // A minute ahead, so a cold container is up before the check time. Floored because the cron can fire mid-minute.
+      const minute = Math.floor(now / 60_000) * 60_000 + 60_000;
+      if (!ENABLED.paperUpdown || !updownChecks(minute).length) return;
+      const res = await env.BACKEND.getByName('backend').fetch(`http://container/internal/updown?minute=${minute}`, { method: 'POST' });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`updown run failed: ${res.status} ${text.slice(0, 500)}`);
+      console.log(`updown ${text} orders`);
       return;
     }
     const results = await runJobs(sql, cronJobs(controller.cron), now);
