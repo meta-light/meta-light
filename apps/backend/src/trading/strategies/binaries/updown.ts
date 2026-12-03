@@ -22,6 +22,7 @@ export const BASE_FAIR: FairValueRule = { checks: [240, 180, 120, 60, 30], minEd
 export function fairValue(name: string, rule: FairValueRule): UpDownStrategy {
   return {
     name,
+    params: rule,
     decide(v: UpDownView): Order[] {
       for (const secs of rule.checks) {
         const t = v.event.closeMs - secs * 1000;

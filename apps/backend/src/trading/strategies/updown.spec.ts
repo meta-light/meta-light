@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FILL, fill } from '../engine/events';
 import { DEFAULT_REF, settleUp, UpDownView, type PriceSeries, type UpDownEvent } from '../toolkit/updown-events';
-import { BASE_FAIR, fairValue } from './binaries/updown';
+import { UPDOWN_LIVE } from '../engine/live-updown';
+import { BASE_FAIR, fairValue, updownLineup } from './binaries/updown';
 
 const S = 1000;
 const CLOSE = 300 * S;
@@ -59,5 +60,11 @@ describe('fairValue', () => {
     const trade = fill('t', event(), o!, DEFAULT_FILL)!;
     expect(trade.price).toBe(0.56);
     expect(trade.won).toBe(true);
+  });
+
+  it('gives every live strategy the check times the minute tick schedules from', () => {
+    for (const name of UPDOWN_LIVE) {
+      expect(updownLineup().find((s) => s.name === name)?.params).toHaveProperty('checks.0');
+    }
   });
 });
