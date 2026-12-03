@@ -102,6 +102,6 @@ describe('paperPlan', () => {
         ...skipped.filter((id) => id.startsWith('fx-')),
       ].sort(),
     );
-    expect(skipped).toHaveLength(13);
+    expect(skipped).toHaveLength(14);
   });
 });
