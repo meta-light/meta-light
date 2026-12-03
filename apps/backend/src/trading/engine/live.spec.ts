@@ -52,4 +52,38 @@ describe('live orders', () => {
       { strategy: 'c', trades: 0, pnl: 0 },
     ]);
   });
+
+  const deep = (id: string, askSize?: number) => ({ ...yes, id, quotes: [{ t: 1_000, bid: 0.39, ask: 0.4, bidSize: 50, askSize }] });
+  const order = (id: string, askSize?: number, edge = 0.06): Order => ({ outcome: deep(id, askSize), side: 'yes', t: 1_000, edge });
+  const contracts = async (sql: Sql) => (await sql.all<{ contracts: number }>('SELECT contracts FROM paper_orders ORDER BY outcome')).map((r) => r.contracts);
+
+  it('sizes Kelly and flat bets on NAV', async () => {
+    const sql = memorySql();
+    await recordOrders(sql, 'updown', 'k', ev, 'slug', [order('a', 1e6)], FILLS, 'kelly');
+    await recordOrders(sql, 'updown', 'f', ev, 'slug', [order('b', 1e6)], FILLS, 0.005);
+    expect(await contracts(sql)).toEqual([25_000, 1_250]);
+  });
+
+  it('caps a bet at the resting size, at free cash across orders, and skips it when the size is unknown', async () => {
+    const sql = memorySql();
+    await recordOrders(sql, 'updown', 'k', ev, 'slug', [order('a', 100), order('b', 1e6, 0.36), order('c', 1e6, 0.36), order('d')], FILLS, 'kelly');
+    const [, second, third, ...rest] = await contracts(sql);
+    expect(second).toBe(150_000);
+    expect(third).toBe(99_900);
+    expect(rest).toEqual([]);
+    await recordOrders(sql, 'updown', 'k', ev, 'later', [order('a', 1e6)], FILLS, 'kelly');
+    expect(await contracts(sql)).toHaveLength(3);
+  });
+
+  it('reports return on NAV and ROI with fees', async () => {
+    const sql = memorySql();
+    await recordOrders(sql, 'updown', 'k', { ...ev, fee: { venue: 'polymarket', rate: 0.1 } }, 'slug', [order('a', 100)], FILLS, 'kelly');
+    const [o] = await sql.all<{ fee: number }>('SELECT fee FROM paper_orders');
+    expect(o!.fee).toBeGreaterThan(0);
+    await settleOrders(sql, 'updown', 10_000, async () => ({ a: 1 }));
+    await writeOrderStats(sql, 'updown', Date.parse('2026-12-02T12:00:00Z'));
+    const [s] = await sql.all<{ roi: number; total_return: number }>('SELECT roi, total_return FROM paper_stats');
+    expect(s!.roi).toBeCloseTo((60 - o!.fee) / (40 + o!.fee));
+    expect(s!.total_return).toBeCloseTo((60 - o!.fee) / 100_000);
+  });
 });

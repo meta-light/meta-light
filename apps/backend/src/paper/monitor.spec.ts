@@ -40,6 +40,27 @@ describe('paperMonitor', () => {
   });
 });
 
+describe('paperMonitor books', () => {
+  const on = (strategy: string, enabled: number) => ({ domain: 'crypto', strategy, enabled, note: null, params: '{}', updated_at: 1 });
+
+  it('hides books that are off or missing from the catalog', async () => {
+    const m = await paperMonitor(
+      fakeSql(['a', 'off', 'gone'].map((s) => stat(s, '2026-12-01', 0.01)), [{ domain: 'crypto', strategy: 'off', asset: 'BTC-USD', weight: 1, day: '2026-12-01' }], {
+        paper_strategies: [on('a', 1), on('off', 0)],
+      }),
+    );
+    expect(m.latest.map((s) => s.strategy)).toEqual(['a']);
+    expect(m.history.map((s) => s.strategy)).toEqual(['a']);
+    expect(m.positions).toEqual([]);
+    expect(m.strategies).toHaveLength(2);
+  });
+
+  it('shows Sharpe only from 30 days on', async () => {
+    const m = await paperMonitor(fakeSql([stat('a', '2026-12-15', 0), stat('a', '2026-12-16', 0)], []));
+    expect(m.history.map((s) => s.sharpe)).toEqual([null, 1]);
+  });
+});
+
 describe('paperDetail', () => {
   const catalog = { domain: 'weather', strategy: 'a', enabled: 0, note: 'off', params: '{"lo":0.02}', updated_at: 1 };
 
@@ -81,7 +102,8 @@ describe('paperPlan', () => {
   it('runs pinned strategies on their own source and history, and cross-sectional ones on the basket', () => {
     expect(plan('wma-accumulation')).toEqual({ assets: ['BTC-USD'], source: 'coinmetrics', from: '2010-07-01' });
     expect(plan('cross-sectional-momentum')).toMatchObject({ assets: BASKET, source: 'binance' });
-    expect(plan('funding-carry')).toMatchObject({ source: 'binance' });
+    expect(plan('funding-carry')).toMatchObject({ assets: BASKET, source: 'binance' });
+    expect(plan('cash-carry')).toMatchObject({ assets: REGISTRY.get('cash-carry')!.config.instruments, source: 'hyperliquid' });
   });
 
   it('skips what has no data source or no edge', () => {

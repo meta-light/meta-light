@@ -200,6 +200,8 @@ export interface Quote {
   t: number;
   bid: number | null;
   ask: number | null;
+  bidSize?: number | null;
+  askSize?: number | null;
 }
 
 /** A taker trade: `side` is the outcome the taker bought and `price` what they paid for it. */

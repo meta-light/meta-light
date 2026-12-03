@@ -74,10 +74,10 @@ describe('toMarketEvent', () => {
       ['T3', 54, Infinity, 0],
     ]);
     expect(ev.outcomes[0]!.quotes).toEqual([
-      { t: 1000, bid: 0.2, ask: 0.22 },
-      { t: 2000, bid: 0.1, ask: 0.12 },
+      { t: 1000, bid: 0.2, ask: 0.22, bidSize: 5, askSize: 5 },
+      { t: 2000, bid: 0.1, ask: 0.12, bidSize: 5, askSize: 5 },
     ]);
-    expect(ev.outcomes[2]!.quotes).toEqual([{ t: 2000, bid: null, ask: null }]);
+    expect(ev.outcomes[2]!.quotes).toEqual([{ t: 2000, bid: null, ask: null, bidSize: null, askSize: null }]);
     expect(ev.fee).toEqual({ venue: 'kalshi', rate: 0.07 });
     expect(ev.settledHigh).toBe(53);
   });

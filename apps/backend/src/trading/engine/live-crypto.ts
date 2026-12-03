@@ -23,6 +23,7 @@ const HOLDING_COLS = ['domain', 'strategy', 'asset', 'quantity', 'updated_at'] a
  * Runs hourly. For each strategy with a bar closed since it last traded, runs it over its warm-up up to that bar,
  * takes its weights on the bar and trades the book to them at the bar's close. Strategies on bars shorter than an hour
  * rebalance only on the hourly tick, and funding is not charged.
+ * Hold is equal-weight buy-and-hold of the strategy's assets from the start of the book's first day.
  */
 export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => void = () => {}): Promise<{ traded: string[]; skipped: { strategy: string; reason: string }[] }> {
   const fetchOpenInterest = recordedOpenInterest((q, p) => sql.all(q, p));
@@ -41,12 +42,16 @@ export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => vo
     if (last?.at != null && last.at >= barClose) continue;
 
     const prices = new Map<string, number>();
+    const fetched = new Map<string, Awaited<ReturnType<FetchBars>>>();
     const base = createFetchBars({ source: plan.source });
     const fetchBars: FetchBars = async (req) => {
       // A bar still forming would let the strategy see a close that has not happened yet.
       const bars = (await base(req)).filter((b) => toMs(b.timestamp) + step <= now);
       const lastBar = bars.at(-1);
-      if (lastBar) prices.set(req.asset, lastBar.close);
+      if (lastBar) {
+        prices.set(req.asset, lastBar.close);
+        fetched.set(req.asset, bars);
+      }
       return bars;
     };
     const warnings: string[] = [];
@@ -63,7 +68,20 @@ export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => vo
         ...(e.needsFunding && { fetchFunding: perpFunding(warnings) }),
         ...(e.needsOpenInterest && { fetchOpenInterest }),
       });
-      await rebalance(sql, e.id, lastWeights(result.weights), prices, barClose, now);
+      const holdSince = async (since: string): Promise<number | null> => {
+        const t0 = Date.parse(since);
+        const returns: number[] = [];
+        for (const asset of plan.assets) {
+          const end = prices.get(asset);
+          let start = fetched.get(asset)?.findLast((b) => toMs(b.timestamp) + step <= t0)?.close;
+          // A warm-up shorter than the book's life no longer reaches back to its start.
+          start ??= (await base({ asset, start: isoDay(t0 - DAY), end: isoDay(t0), interval: '1d' })).findLast((b) => toMs(b.timestamp) + DAY <= t0)?.close;
+          if (end != null && start) returns.push(end / start - 1);
+        }
+        return returns.length ? returns.reduce((s, r) => s + r, 0) / returns.length : null;
+      };
+      // Hold is only a benchmark, so a failed fetch must not stop the book from recording its trades.
+      await rebalance(sql, e.id, lastWeights(result.weights), prices, barClose, now, (since) => holdSince(since).catch(() => null));
       traded.push(e.id);
       log(`  crypto ${e.id} (${interval}) rebalanced at ${new Date(barClose).toISOString()}`);
     } catch (err) {
@@ -73,7 +91,7 @@ export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => vo
   return { traded, skipped };
 }
 
-async function rebalance(sql: Sql, strategy: string, weights: [string, number][], prices: Map<string, number>, barClose: number, now: number): Promise<void> {
+async function rebalance(sql: Sql, strategy: string, weights: [string, number][], prices: Map<string, number>, barClose: number, now: number, holdSince: (since: string) => Promise<number | null>): Promise<void> {
   const rows = await sql.all<{ asset: string; quantity: number }>("SELECT asset, quantity FROM paper_holdings WHERE domain = 'crypto' AND strategy = ?", [strategy]);
   const held = new Map(rows.map((r) => [r.asset, r.quantity]));
   const first = !held.has(CASH);
@@ -113,5 +131,5 @@ async function rebalance(sql: Sql, strategy: string, weights: [string, number][]
   await insertRows(sql, 'paper_fills', FILL_COLS, fills, upsert(['domain', 'strategy', 't', 'asset', 'side'], FILL_COLS));
   await sql.run("DELETE FROM paper_positions WHERE domain = 'crypto' AND strategy = ?", [strategy]);
   await insertRows(sql, 'paper_positions', POSITION_COLS, weights.map(([a, w]) => ['crypto', strategy, a, isoDay(barClose), w, now]));
-  await writeNavStats(sql, 'crypto', strategy, first, [...held].reduce((s, [a, q]) => s + (a === CASH ? q : q * px(a)), 0), now);
+  await writeNavStats(sql, 'crypto', strategy, first, [...held].reduce((s, [a, q]) => s + (a === CASH ? q : q * px(a)), 0), now, holdSince);
 }

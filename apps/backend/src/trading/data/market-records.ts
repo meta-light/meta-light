@@ -42,9 +42,9 @@ export function toMarketEvent(e: EventRow, snapshots: readonly SnapshotRow[], op
   const results = e.results ? (JSON.parse(e.results) as Record<string, 0 | 1>) : null;
   const quotes = new Map<string, Quote[]>();
   for (const s of [...snapshots].sort((a, b) => a.t - b.t)) {
-    for (const [id, [bid, ask]] of Object.entries(JSON.parse(s.quotes) as Record<string, BookTop>)) {
+    for (const [id, [bid, ask, bidSize, askSize]] of Object.entries(JSON.parse(s.quotes) as Record<string, BookTop>)) {
       const list = quotes.get(id) ?? [];
-      list.push({ t: s.t, bid: bid != null && bid > 0 ? bid : null, ask: ask != null && ask < 1 ? ask : null });
+      list.push({ t: s.t, bid: bid != null && bid > 0 ? bid : null, ask: ask != null && ask < 1 ? ask : null, bidSize, askSize });
       quotes.set(id, list);
     }
   }

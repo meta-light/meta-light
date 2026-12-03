@@ -1,6 +1,7 @@
 import { ENABLED } from '../core/config';
 import { type DomainResult, finite, type PaperContext, type PaperDomain, type StrategyInfo } from './paper';
 import { fill, stats, type FillParams, type Trade } from './events';
+import { UPDOWN_SIZING } from './live-updown';
 import { binance1s, updownEvents } from '../data/updown';
 import { DEFAULT_REF, type RefParams, UpDownView } from '../toolkit/updown-events';
 import { updownLineup } from '../strategies/binaries/updown';
@@ -31,7 +32,7 @@ const paperStrategies = () => updownLineup().filter((s) => UPDOWN_PAPER.includes
 
 function updownCatalog(): StrategyInfo[] {
   const on = ENABLED.paperUpdown;
-  const shared = { asset: ASSET, period: PERIOD, ref: REF, fills: PAPER_FILLS };
+  const shared = { asset: ASSET, period: PERIOD, ref: REF, sizing: UPDOWN_SIZING };
   return paperStrategies().map((s) => ({ strategy: s.name, enabled: on, note: on ? null : 'ENABLED.paperUpdown is off in config.ts', params: shared }));
 }
 

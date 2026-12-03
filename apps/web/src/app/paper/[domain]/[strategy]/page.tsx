@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { isStaked, load, pct, show, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from '../../format';
+import { drawdown, isStaked, load, navReturn, pct, show, stakeRoi, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from '../../format';
 import { Spark, Status } from '../../shared';
 
 export const dynamic = 'force-dynamic';
@@ -36,15 +36,15 @@ function Card({ label, value, className = '' }: { label: string; value: string; 
 
 const th = 'pr-4 py-2 font-normal';
 
-function Summary({ last, staked, trades }: { last: PaperStat | undefined; staked: boolean; trades: PaperTrade[] }) {
-  const settled = trades.filter((t) => t.pnl != null);
-  const pnl = settled.reduce((a, t) => a + t.pnl!, 0);
+function Summary({ last, staked }: { last: PaperStat | undefined; staked: boolean }) {
+  const ret = last && navReturn(last);
+  const roi = last && stakeRoi(last);
   return (
     <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-6">
-      {staked ? <Card label="Settled P&L" value={settled.length ? `$${pnl.toFixed(2)}` : '–'} className={tone(pnl)} /> : <Card label="NAV" value={usd(last?.nav)} />}
-      <Card label={staked ? 'ROI on stake' : 'Return'} value={pct(last?.totalReturn)} className={tone(last?.totalReturn)} />
-      {!staked && <Card label="Buy & hold" value={pct(last?.holdReturn)} className={tone(last?.holdReturn)} />}
-      <Card label="Max drawdown" value={pct(last?.maxDrawdown)} />
+      <Card label="NAV" value={usd(last?.nav)} />
+      <Card label="Return" value={pct(ret)} className={tone(ret)} />
+      {staked ? <Card label="ROI on stake" value={pct(roi)} className={tone(roi)} /> : <Card label="Buy & hold" value={pct(last?.holdReturn)} className={tone(last?.holdReturn)} />}
+      <Card label="Max drawdown" value={last ? drawdown(last) : '–'} />
       <Card label="Sharpe" value={last?.sharpe?.toFixed(2) ?? '–'} />
       <Card label="Trades" value={String(last?.trades ?? 0)} />
     </div>
@@ -103,8 +103,8 @@ function Scopes({ scopes }: { scopes: PaperDetail['scopes'] }) {
             <tr key={s.scope} className="border-b border-gray-900">
               <td className="py-1 pr-4">{s.scope}</td>
               <td className="pr-4 text-right tabular-nums">{s.trades}</td>
-              <td className={`pr-4 text-right tabular-nums ${tone(s.totalReturn)}`}>{pct(s.totalReturn)}</td>
-              <td className="pr-4 text-right tabular-nums">{pct(s.maxDrawdown)}</td>
+              <td className={`pr-4 text-right tabular-nums ${tone(s.roi ?? s.totalReturn)}`}>{pct(s.roi ?? s.totalReturn)}</td>
+              <td className="pr-4 text-right tabular-nums">{drawdown(s)}</td>
             </tr>
           ))}
         </tbody>
@@ -120,9 +120,9 @@ function History({ history, staked }: { history: PaperStat[]; staked: boolean })
       <thead className="text-left text-gray-500">
         <tr className="border-b border-gray-800">
           <th className={th}>Day</th>
-          {!staked && <th className={`${th} text-right`}>NAV</th>}
-          <th className={`${th} text-right`}>{staked ? 'ROI' : 'Return'}</th>
-          {!staked && <th className={`${th} text-right`}>Hold</th>}
+          <th className={`${th} text-right`}>NAV</th>
+          <th className={`${th} text-right`}>Return</th>
+          <th className={`${th} text-right`}>{staked ? 'ROI' : 'Hold'}</th>
           <th className={`${th} text-right`}>Max DD</th>
           <th className={`${th} text-right`}>Sharpe</th>
           <th className={`${th} text-right`}>Trades</th>
@@ -132,10 +132,10 @@ function History({ history, staked }: { history: PaperStat[]; staked: boolean })
         {[...history].reverse().map((s) => (
           <tr key={s.day} className="border-b border-gray-900">
             <td className="py-1 pr-4">{s.day}</td>
-            {!staked && <td className="pr-4 text-right tabular-nums">{usd(s.nav)}</td>}
-            <td className={`pr-4 text-right tabular-nums ${tone(s.totalReturn)}`}>{pct(s.totalReturn)}</td>
-            {!staked && <td className={`pr-4 text-right tabular-nums ${tone(s.holdReturn)}`}>{pct(s.holdReturn)}</td>}
-            <td className="pr-4 text-right tabular-nums">{pct(s.maxDrawdown)}</td>
+            <td className="pr-4 text-right tabular-nums">{usd(s.nav)}</td>
+            <td className={`pr-4 text-right tabular-nums ${tone(navReturn(s))}`}>{pct(navReturn(s))}</td>
+            <td className={`pr-4 text-right tabular-nums ${tone(staked ? stakeRoi(s) : s.holdReturn)}`}>{pct(staked ? stakeRoi(s) : s.holdReturn)}</td>
+            <td className="pr-4 text-right tabular-nums">{drawdown(s)}</td>
             <td className="pr-4 text-right tabular-nums">{s.sharpe?.toFixed(2) ?? '–'}</td>
             <td className="pr-4 text-right tabular-nums">{s.trades}</td>
           </tr>
@@ -195,6 +195,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ domai
   }
   const last = data.history.at(-1);
   const staked = isStaked(data.domain);
+  const curve = data.history.map(navReturn).filter((x) => x != null);
 
   return (
     <main className="min-h-screen bg-black p-6 font-mono text-sm text-gray-200">
@@ -207,12 +208,12 @@ export default async function StrategyPage({ params }: { params: Promise<{ domai
         {last && <span className="ml-4 text-gray-500">since {last.since}, last run {last.day}</span>}
       </p>
 
-      <Summary last={last} staked={staked} trades={data.trades} />
+      <Summary last={last} staked={staked} />
 
-      {data.history.length > 1 && (
+      {curve.length > 1 && (
         <section className="mb-8">
-          <h2 className="mb-2 text-gray-400">{staked ? 'ROI' : 'Return'} since start</h2>
-          <Spark points={data.history.map((s) => s.totalReturn ?? 0)} width={720} height={140} />
+          <h2 className="mb-2 text-gray-400">Return since start</h2>
+          <Spark points={curve} width={720} height={140} />
         </section>
       )}
 

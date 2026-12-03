@@ -8,7 +8,7 @@ import { addDays } from '../utils/time';
 import { cityData } from './event-run';
 import type { FillParams } from './events';
 import { isoDay, recordOrders } from './live';
-import { WEATHER_PAPER, weatherStrategies } from './paper-weather';
+import { WEATHER_PAPER, WEATHER_SIZING, weatherStrategies } from './paper-weather';
 
 const WARMUP_DAYS = 120;
 const LIVE_FILLS: FillParams = { stake: 10, maxStaleMs: 3_600_000, halfSpread: 0 };
@@ -62,7 +62,7 @@ export async function weatherTick(sql: Sql, now: number, log: (msg: string) => v
       const orders = s.decide(view);
       if (!id) continue;
       const due = orders.filter((o) => o.t > now - WINDOW_MS && o.t <= now);
-      recorded += await recordOrders(sql, 'weather', s.name, view.event, id, due, LIVE_FILLS);
+      recorded += await recordOrders(sql, 'weather', s.name, view.event, id, due, LIVE_FILLS, WEATHER_SIZING[s.name]);
     }
   }
   return { recorded, warnings };

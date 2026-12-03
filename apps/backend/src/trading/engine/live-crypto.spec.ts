@@ -71,4 +71,12 @@ describe('cryptoTick', () => {
     expect(await tick(5, [])).toEqual(['sell']);
     expect(await sql.all("SELECT asset FROM paper_holdings")).toEqual([{ asset: 'USD' }]);
   });
+
+  it('reports equal-weight hold from the start of the first day', async () => {
+    state.price = (t) => (t < midnight ? 100 : 90);
+    const sql = memorySql();
+    await cryptoTick(sql, at(13) + 7 * 60_000);
+    const [s] = await sql.all<{ hold_return: number }>('SELECT hold_return FROM paper_stats');
+    expect(s!.hold_return).toBeCloseTo(-0.1);
+  });
 });
