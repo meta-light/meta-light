@@ -86,4 +86,16 @@ describe('live orders', () => {
     expect(s!.roi).toBeCloseTo((60 - o!.fee) / (40 + o!.fee));
     expect(s!.total_return).toBeCloseTo((60 - o!.fee) / 100_000);
   });
+
+  it('reports a total loss as exactly -100%, to the sub-cent', async () => {
+    const sql = memorySql();
+    await recordOrders(sql, 'updown', 'k', { ...ev, fee: { venue: 'polymarket', rate: 0.07 } }, 'slug', [buy(1_000)], { ...FILLS, stake: 10.004 });
+    const [o] = await sql.all<{ price: number; contracts: number; fee: number }>('SELECT price, contracts, fee FROM paper_orders');
+    const staked = o!.price * o!.contracts + o!.fee;
+    await settleOrders(sql, 'updown', 10_000, async () => ({ up: 0 }));
+    await writeOrderStats(sql, 'updown', Date.parse('2026-12-02T12:00:00Z'));
+    const [s] = await sql.all<{ roi: number; total_return: number }>('SELECT roi, total_return FROM paper_stats');
+    expect(s!.roi).toBeCloseTo(-1, 5);
+    expect(s!.total_return).toBeCloseTo(-staked / 100_000, 8);
+  });
 });
