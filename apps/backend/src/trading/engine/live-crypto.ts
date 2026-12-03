@@ -15,6 +15,8 @@ const CASH = 'USD';
 // CRYPTO_COSTS, which the backtest charges on each fill.
 const COMMISSION_BPS = 10;
 const SLIPPAGE_BPS = 5;
+// Share of NAV. Drift trades below it are skipped, but a position going to zero always closes.
+const MIN_TRADE = 0.005;
 const HOLDING_COLS = ['domain', 'strategy', 'asset', 'quantity', 'updated_at'] as const;
 
 /**
@@ -26,7 +28,6 @@ export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => vo
   const fetchOpenInterest = recordedOpenInterest((q, p) => sql.all(q, p));
   const traded: string[] = [];
   const skipped: { strategy: string; reason: string }[] = [];
-  const day = isoDay(now);
   for (const e of REGISTRY.values()) {
     const plan = paperPlan(e);
     if (typeof plan === 'string') {
@@ -54,7 +55,7 @@ export async function cryptoTick(sql: Sql, now: number, log: (msg: string) => vo
         strategy: e.id,
         assets: plan.assets,
         start: plan.from ?? isoDay(now - (WARMUP_DAYS[interval] ?? 30) * DAY),
-        end: day,
+        end: new Date(barClose).toISOString(),
         interval,
         capital: CAPITAL,
         fetchBars,
@@ -90,7 +91,8 @@ async function rebalance(sql: Sql, strategy: string, weights: [string, number][]
   for (const a of new Set([...held.keys(), ...target.keys()])) {
     if (a === CASH) continue;
     const delta = (target.get(a) ?? 0) - (held.get(a) ?? 0);
-    if (Math.abs(delta * px(a)) < 1e-6) continue;
+    const min = target.get(a) ? MIN_TRADE * nav : 1e-6;
+    if (Math.abs(delta * px(a)) < min) continue;
     const side = delta > 0 ? 'buy' : 'sell';
     const price = px(a) * (1 + ((side === 'buy' ? 1 : -1) * SLIPPAGE_BPS) / 10_000);
     const commission = (Math.abs(delta) * price * COMMISSION_BPS) / 10_000;
