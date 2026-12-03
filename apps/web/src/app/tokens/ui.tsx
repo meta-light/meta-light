@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { changeOf, color, fmt, type Totals } from "./model";
+import { changeOf, color } from "./model";
 
 export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
@@ -11,8 +11,8 @@ export function Section({ title, note, children }: { title: string; note?: React
   );
 }
 
-export const left = (label: string) => ({ label, left: true });
 type Head = string | { label: string; left: boolean };
+const labelOf = (h: Head) => (typeof h === "string" ? h : h.label);
 export type Row = { key: string; cells: ReactNode[]; strong?: boolean; onToggle?: () => void; detail?: ReactNode };
 
 export function Table({ head, rows }: { head: Head[]; rows: Row[] }) {
@@ -23,7 +23,7 @@ export function Table({ head, rows }: { head: Head[]; rows: Row[] }) {
         <thead>
           <tr className="text-gray-500">
             {head.map((h, i) => (
-              <th key={i} className={`px-3 py-2 font-normal ${isLeft(i) ? "text-left" : "text-right"}`}>{typeof h === "string" ? h : h.label}</th>
+              <th key={labelOf(h)} className={`px-3 py-2 font-normal ${isLeft(i) ? "text-left" : "text-right"}`}>{labelOf(h)}</th>
             ))}
           </tr>
         </thead>
@@ -43,8 +43,8 @@ export function Table({ head, rows }: { head: Head[]; rows: Row[] }) {
                   },
                 })}
               >
-                {r.cells.map((c, i) => (
-                  <td key={i} className={`px-3 py-2.5 align-top ${isLeft(i) ? "text-left" : "text-right tabular-nums"}`}>{c}</td>
+                {head.map((h, i) => (
+                  <td key={labelOf(h)} className={`px-3 py-2.5 align-top ${isLeft(i) ? "text-left" : "text-right tabular-nums"}`}>{r.cells[i]}</td>
                 ))}
               </tr>
               {r.detail && <tr><td colSpan={head.length} className="border-l-2 border-green-400/40 bg-gray-950 p-3">{r.detail}</td></tr>}
@@ -72,14 +72,6 @@ export function Delta({ now, prev }: { now: number; prev: number }) {
   const { text, tone } = changeOf(now, prev);
   return <span className={{ up: "text-green-400", down: "text-red-400", dim: "text-gray-500" }[tone]}>{text}</span>;
 }
-
-export const volumeCells = (w: Totals): ReactNode[] => [
-  w.y == null ? "—" : fmt(w.y),
-  fmt(w.w),
-  <Delta key="w" now={w.w} prev={w.wp} />,
-  fmt(w.m),
-  <Delta key="m" now={w.m} prev={w.mp} />,
-];
 
 export function Stats({ items }: { items: Array<[ReactNode, string]> }) {
   return (

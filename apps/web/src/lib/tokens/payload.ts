@@ -1,6 +1,9 @@
 import type { Channel, Snapshot } from "./schema";
 
-const pick = <T extends object>(o: T, keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k, v]) => keys.includes(k) && v !== undefined));
+const pick = <T extends object>(o: T, keys: string[]) => {
+  const keep = new Set(keys);
+  return Object.fromEntries(Object.entries(o).filter(([k, v]) => keep.has(k) && v !== undefined));
+};
 const antseedDay = ["free_tokens", "settled_micro", "buyers", "sellers"];
 
 export function toPayload(snap: Snapshot) {

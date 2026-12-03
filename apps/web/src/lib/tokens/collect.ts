@@ -16,7 +16,15 @@ import { diem } from "./venicestats";
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : undefined);
-const without = <T extends Record<string, unknown>>(o: T, ...keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+const without = <T extends Record<string, unknown>>(o: T, ...keys: string[]) => {
+  const drop = new Set(keys);
+  return Object.fromEntries(Object.entries(o).filter(([k]) => !drop.has(k)));
+};
+const firstBy = <T>(xs: T[], key: (x: T) => string) => {
+  const out = new Map<string, T>();
+  for (const x of xs) if (!out.has(key(x))) out.set(key(x), x);
+  return out;
+};
 
 export async function collect(days = 90): Promise<Snapshot> {
   const errors: string[] = [];
@@ -81,8 +89,9 @@ export async function collect(days = 90): Promise<Snapshot> {
   for (const m of spTop) catalog.add({ channel: "surplus", raw: m.model });
   const obTokens = new Map<string, number>();
   for (const d of ob?.daily.slice(-30) ?? []) for (const m of d.models) if (m.model !== "other") obTokens.set(m.model, (obTokens.get(m.model) ?? 0) + Number(m.tokens));
+  const obModels = firstBy(ob?.models ?? [], (m) => m.id);
   for (const [raw] of [...obTokens].sort((a, b) => b[1] - a[1]).slice(0, 10))
-    catalog.add({ channel: "orbio", raw }, { name: ob?.models.find((m) => m.id === raw)?.name.split(": ").pop() });
+    catalog.add({ channel: "orbio", raw }, { name: obModels.get(raw)?.name.split(": ").pop() });
   const enPriced = (en?.models ?? []).filter((m) => engyPrice(m));
   for (const m of enPriced)
     catalog.add({ channel: "direct", provider: "engy", raw: m.id }, { keys: [m.facts?.checkpoint?.value], lab: m.facts?.developer?.value, context: m.context.value });
@@ -164,11 +173,12 @@ export async function collect(days = 90): Promise<Snapshot> {
       context: (o.input_length_band as { max?: number } | undefined)?.max, status: o.reid_verified ? "reid-verified" : undefined, extra: o,
     });
   }
+  const lqOffers = firstBy(lqBook ?? [], (o) => o.model_deployment);
   const tps7d = new Map((lqWindows?.get(7) ?? []).map((u) => [`${u.provider_id}|${u.served_model}`, u]));
   for (const p of lqProviders.flatMap((x) => (x ? [x] : []))) {
     const provider = providerId(p.slug);
     for (const d of p.deployments) {
-      const offer = lqBook?.find((o) => o.model_deployment === d.model_deployment);
+      const offer = lqOffers.get(d.model_deployment);
       const raw = offer?.served_model ?? d.model_deployment.split("/")[1]!;
       const model = catalog.find("liquid", raw);
       const up = d.buckets.length ? (d.buckets.reduce((a, b) => a + b.uptime, 0) / d.buckets.length) * 100 : undefined;

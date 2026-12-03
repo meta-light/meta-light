@@ -1,7 +1,8 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { StackedBars } from "./charts";
 import { agg, blended, CHANNEL, fmt, orDash, priced, priceText, slotted, total, usd, type ChannelFilter, type Model } from "./model";
-import { Chip, Dim, left, Name, Section, Table } from "./ui";
+import { left } from "./cells";
+import { Chip, Dim, Name, Section, Table } from "./ui";
 
 export function Models({ m, dates, channel }: { m: Model; dates: string[]; channel: ChannelFilter }) {
   const rows = m.d.usage.filter(m.inChannel(channel));

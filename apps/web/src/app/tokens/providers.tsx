@@ -1,6 +1,7 @@
 import { MiniBars, StackedBars } from "./charts";
 import { agg, CHANNEL, color, fmt, pct, rank, slotted, sumSeries, total, whole, type ChannelFilter, type Model } from "./model";
-import { Chip, Dim, Grid, left, Multiple, Name, Section, Table, volumeCells } from "./ui";
+import { left, volumeCells } from "./cells";
+import { Chip, Dim, Grid, Multiple, Name, Section, Table } from "./ui";
 
 export function Providers({ m, dates, channel, channelLabel }: { m: Model; dates: string[]; channel: ChannelFilter; channelLabel: string }) {
   const { d, d30 } = m;

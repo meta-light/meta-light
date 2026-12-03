@@ -1,6 +1,7 @@
 import { CreditBook, PriceLine } from "./charts";
 import { fmt, pct, pct1, priceText, signed, usd, type Model } from "./model";
-import { Chip, Dim, left, Section, Stats, Table } from "./ui";
+import { left } from "./cells";
+import { Chip, Dim, Section, Stats, Table } from "./ui";
 
 const CLASS = { spot: "Spot", quantity: "Quantity", dollar: "Dollar", access: "Access" };
 

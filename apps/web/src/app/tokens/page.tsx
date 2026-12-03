@@ -23,6 +23,21 @@ async function load(): Promise<{ data: Payload; stale: boolean }> {
   return { data: await res.json(), stale: res.headers.get("X-Tokens-Cache") === "stale" };
 }
 
+function Panel({ tab, m, dates, channel }: { tab: Tab; m: ReturnType<typeof buildModel>; dates: string[]; channel: ChannelFilter }) {
+  switch (tab) {
+    case "marketplaces":
+      return <Marketplaces m={m} dates={dates} />;
+    case "providers":
+      return <Providers m={m} dates={dates} channel={channel} channelLabel={CHANNELS.providers?.find(([v]) => v === channel)?.[1] ?? ""} />;
+    case "labs":
+      return <Labs m={m} dates={dates} channel={channel} />;
+    case "models":
+      return <Models m={m} dates={dates} channel={channel} />;
+    case "instruments":
+      return <Instruments m={m} dates={dates} />;
+  }
+}
+
 export default function TokensPage() {
   const { data: result, error, refetch, isFetching } = useQuery({
     queryKey: ["tokens"],
@@ -80,13 +95,7 @@ export default function TokensPage() {
 
         <div role="tabpanel" id="tokens-panel" aria-labelledby={`tab-${tab}`}>
           {m ? (
-            <>
-              {tab === "marketplaces" && <Marketplaces m={m} dates={dates} />}
-              {tab === "providers" && <Providers m={m} dates={dates} channel={channel} channelLabel={options!.find(([v]) => v === channel)![1]} />}
-              {tab === "labs" && <Labs m={m} dates={dates} channel={channel} />}
-              {tab === "models" && <Models m={m} dates={dates} channel={channel} />}
-              {tab === "instruments" && <Instruments m={m} dates={dates} />}
-            </>
+            <Panel tab={tab} m={m} dates={dates} channel={channel} />
           ) : error && !isFetching ? (
             <p className="mt-10 text-red-400">
               Could not load the numbers. {(error as Error).message}.{" "}

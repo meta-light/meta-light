@@ -1,6 +1,7 @@
 import { StackedBars } from "./charts";
 import { agg, orDash, pct, rank, slotted, total, type ChannelFilter, type Model } from "./model";
-import { left, Name, Section, Table, volumeCells } from "./ui";
+import { left, volumeCells } from "./cells";
+import { Name, Section, Table } from "./ui";
 
 export function Labs({ m, dates, channel }: { m: Model; dates: string[]; channel: ChannelFilter }) {
   const { d, d30 } = m;

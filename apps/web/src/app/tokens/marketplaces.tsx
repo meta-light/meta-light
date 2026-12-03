@@ -1,6 +1,7 @@
 import { MiniBars, StackedBars } from "./charts";
 import { color, fmt, OTHER, sumSeries, total, usd, type Model } from "./model";
-import { Delta, Dim, Grid, left, Multiple, Name, Section, Stats, Table, volumeCells } from "./ui";
+import { left, volumeCells } from "./cells";
+import { Delta, Dim, Grid, Multiple, Name, Section, Stats, Table } from "./ui";
 
 export function Marketplaces({ m, dates }: { m: Model; dates: string[] }) {
   const { d } = m;
