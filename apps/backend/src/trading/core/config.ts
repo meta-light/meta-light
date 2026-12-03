@@ -9,6 +9,14 @@ import type { Sizing } from '../strategies/weights/neutral';
 export type Mode = 'long-flat' | 'long-short';
 export type MaFn = 'SMA' | 'EMA';
 
+export const ENABLED: Record<'telegram' | 'paperCrypto' | 'paperWeather' | 'paperUpdown' | 'paperP0', boolean> = {
+  telegram: false,
+  paperCrypto: true,
+  paperWeather: true,
+  paperUpdown: true,
+  paperP0: true,
+};
+
 const LONG_FLAT = 'long-flat' as Mode;
 type RankEnd = 'largest' | 'smallest';
 type Hedge = 'ratio' | 'ols';

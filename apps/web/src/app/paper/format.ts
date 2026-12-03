@@ -55,3 +55,5 @@ export async function load<T>(path: string): Promise<T | string> {
     return `Could not reach the backend: ${(e as Error).message}`;
   }
 }
+
+export const isStaked = (domain: string) => domain === 'weather' || domain === 'updown';

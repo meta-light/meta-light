@@ -4,14 +4,14 @@ import type { Sql } from '../database/sql';
 export const PAPER_CAPITAL = 100_000;
 
 export interface PaperStat {
-  /** crypto, weather or updown. */
+  /** crypto, weather, updown or p0. */
   domain: string;
   strategy: string;
   day: string;
   since: string;
   trades: number;
   nav: number | null;
-  /** Return on NAV for crypto books; weather and up/down books stake per trade, so theirs is ROI on stake. */
+  /** Return on NAV for crypto and p0 books; weather and up/down books stake per trade, so theirs is ROI on stake. */
   totalReturn: number | null;
   holdReturn: number | null;
   maxDrawdown: number | null;
