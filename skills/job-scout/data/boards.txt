@@ -1,0 +1,121 @@
+https://jobs.solana.com/jobs
+https://web3.career/
+https://careers.fenbushicapital.vc/jobs
+https://careers.greenfield.xyz/jobs/greenfield-capital
+https://careers.gumi-cryptos.com/jobs
+https://careers.homebrew.co/companies
+https://careers.lemniscap.com/jobs
+https://careers.longhash.vc/jobs
+https://jobs.archetype.fund/jobs
+https://jobs.ashbyhq.com/Anagram
+https://jobs.baincapitalcrypto.com/jobs
+https://jobs.blockchaincapital.com/jobs
+https://jobs.coinfund.io/companies/coinfund#content
+https://jobs.dcg.co/companies
+https://jobs.electriccapital.com/companies
+https://jobs.framework.ventures/companies
+https://jobs.gem.com/dragonfly-careers
+https://jobs.hashed.com/jobs
+https://jobs.multicoin.capital/jobs
+https://jobs.ngc.fund/jobs
+https://jobs.panteracapital.com/jobs/pantera-capital
+https://jobs.polychain.capital/companies
+https://jobs.spartangroup.io/companies
+https://talent.cyber.fund/jobs
+https://www.paradigm.xyz/careers
+https://apply.workable.com/hermeneutic/
+https://ascensiveassets.com/careers/
+https://careers.antler.co/jobs
+https://careers.coingecko.com/
+https://careers.coinshares.com/
+https://careers.essencevc.fund/companies
+https://careers.mantisvc.com/jobs
+https://careers.picuscap.com/
+https://careers.play.vc/jobs
+https://cofounderscapital.getro.com/jobs
+https://jobs.blueyard.com/companies
+https://jobs.bvp.com/jobs
+https://jobs.castleisland.vc/jobs
+https://jobs.craftventures.com/companies
+https://jobs.dcvc.com/jobs
+https://jobs.delphiventures.io/companies
+https://jobs.etherealventures.com/jobs
+https://jobs.firstmark.com/jobs
+https://jobs.flourishventures.com/companies
+https://jobs.foundationcapital.com/companies
+https://jobs.generalcatalyst.com/companies
+https://jobs.gfrfund.com/jobs
+https://jobs.gv.com/jobs
+https://jobs.khoslaventures.com/companies
+https://jobs.lsvp.com/jobs
+https://jobs.placeholder.vc/companies
+https://jobs.somacap.com/jobs
+https://jobs.valorcapitalgroup.com/companies
+https://jobs.variant.fund/companies
+https://kcrise.getro.com/jobs
+https://magnuscapital.com/careers
+https://pillar.vc/careers/
+https://slow.co/jobs/
+https://talent.backed.vc/jobs
+https://talent.yzilabs.com/
+https://www.hsep.vc/careers
+https://careers.massfintechhub.com/jobs
+https://www.trueup.io/boston/startups
+
+# Crypto ATS boards mapped from Consider VC boards
+https://apply.workable.com/hextrust
+https://job-boards.greenhouse.io/aptoslabs
+https://job-boards.greenhouse.io/bitgo
+https://job-boards.greenhouse.io/brave
+https://job-boards.greenhouse.io/ondofinance
+https://job-boards.greenhouse.io/openfx
+https://job-boards.greenhouse.io/openzeppelin
+https://job-boards.greenhouse.io/orderly
+https://job-boards.greenhouse.io/securitize
+https://job-boards.greenhouse.io/stabilityai
+https://jobs.ashbyhq.com/0x
+https://jobs.ashbyhq.com/alchemy
+https://jobs.ashbyhq.com/bastion
+https://jobs.ashbyhq.com/blockdaemon
+https://jobs.ashbyhq.com/circle
+https://jobs.ashbyhq.com/consensys
+https://jobs.ashbyhq.com/dapper
+https://jobs.ashbyhq.com/dune
+https://jobs.ashbyhq.com/improbable
+https://jobs.ashbyhq.com/injective-labs
+https://jobs.ashbyhq.com/morpho
+https://jobs.ashbyhq.com/novig
+https://jobs.ashbyhq.com/pod-network
+https://jobs.ashbyhq.com/provable
+https://jobs.ashbyhq.com/sentient
+https://jobs.ashbyhq.com/skymavis
+https://jobs.ashbyhq.com/subzero
+https://jobs.lever.co/1inch
+https://jobs.lever.co/anchorage
+https://jobs.lever.co/centrifuge
+https://jobs.lever.co/certik
+https://jobs.lever.co/ethena
+https://jobs.lever.co/fuellabs
+https://jobs.lever.co/gauntlet
+https://jobs.lever.co/immutable
+https://jobs.lever.co/merklescience
+https://jobs.lever.co/nitra
+https://jobs.lever.co/offchainlabs
+https://jobs.ashbyhq.com/sei-labs
+
+# Removed Nov 12 2026: in-person only (no US-remote). Kept for reference; lines starting with # are ignored.
+# https://akunacapital.com/careers/
+# https://grasshopperasia.com/careers/
+# https://www.janestreet.com/join-jane-street/open-roles/
+# https://www.mubadala.com/en/careers
+# https://www.oaktreecapital.com/careers
+# https://job-boards.greenhouse.io/falconx
+# https://job-boards.greenhouse.io/flowdesk
+# https://job-boards.greenhouse.io/ripple
+# https://job-boards.greenhouse.io/woo
+# https://jobs.ashbyhq.com/coinflow
+# https://jobs.ashbyhq.com/sorare
+# https://jobs.ashbyhq.com/spruce
+# https://jobs.ashbyhq.com/symbiotic
+# https://jobs.lever.co/ambergroup
+# https://jobs.lever.co/ribbon

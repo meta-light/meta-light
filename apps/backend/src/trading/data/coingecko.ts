@@ -1,4 +1,5 @@
 import { getJson, intervalMs, type Row } from './interval';
+import { COINGECKO_API_KEY } from '../../env';
 
 const BASE = 'https://api.coingecko.com/api/v3';
 const DAY = 86_400_000;
@@ -37,7 +38,7 @@ interface Chart {
 }
 
 async function loadYear(id: string): Promise<Row[]> {
-  const key = process.env.COINGECKO_API_KEY;
+  const key = COINGECKO_API_KEY;
   const chart = await getJson<Chart>(
     `${BASE}/coins/${id}/market_chart?vs_currency=usd&days=${MAX_DAYS}&interval=daily`,
     key ? { 'x-cg-demo-api-key': key } : {},
