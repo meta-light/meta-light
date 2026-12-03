@@ -1,21 +1,7 @@
-import type { StrategyConfig, WalkForwardConfig, WalkForwardMode } from '../core/types';
+import type { StrategyConfig, WalkForwardConfig } from '../core/types';
 import { paramsFor } from '../core/config';
 import { sharpeFromNav } from '../engine/walkforward/optimization/grid';
 import { crossoverStrategy, etfConfig, rsiReversionStrategy } from './weights/templates';
-
-const TRUTHY = new Set(['1', 'true', 'yes', 'on']);
-
-function envFlag(name: string): boolean {
-  return TRUTHY.has((process.env[name] ?? '').trim().toLowerCase());
-}
-
-export function walkForwardMode(): WalkForwardMode {
-  const raw = (process.env.QJ_WF_MODE ?? '').trim().toLowerCase();
-  if (['per_fold_refit', 'refit', 'true_oos'].includes(raw) || envFlag('QJ_WF_REFIT')) {
-    return 'per_fold_refit';
-  }
-  return 'slice_diagnostics';
-}
 
 export interface ConfigOptions {
   strategyName?: string;

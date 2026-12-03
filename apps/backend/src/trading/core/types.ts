@@ -148,8 +148,6 @@ export interface WalkForwardConfig {
   extraPreOosPurgePct?: number;
 }
 
-export type WalkForwardMode = 'slice_diagnostics' | 'per_fold_refit';
-
 export interface FoldWindow {
   foldId: number;
   trainStart: string;

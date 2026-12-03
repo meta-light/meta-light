@@ -2,6 +2,7 @@ import { queryObjects } from '../../database/client';
 import type { OpenInterest } from '../engine/run';
 import { getStore, type KvStore } from './store';
 import { fetchText } from './interval';
+import { OXARCHIVE_API_KEY, COINALYZE_API_KEY } from '../../env';
 
 /**
  * Recorded Hyperliquid open interest (coins) from D1's `hl_perp_ctx`. The CLI upper-cases assets and some
@@ -30,8 +31,8 @@ const ARCHIVE = 'https://api.0xarchive.io/v1/hyperliquid/openinterest';
 export type ArchivePage = (url: string) => Promise<{ status: number; body: string }>;
 
 const archivePage: ArchivePage = async (url) => {
-  const key = process.env['0XARCHIVE_API_KEY'] ?? process.env.OXARCHIVE_API_KEY;
-  if (!key) throw new Error('0XARCHIVE_API_KEY is not set (apps/backend/.env)');
+  const key = OXARCHIVE_API_KEY;
+  if (!key) throw new Error('OXARCHIVE_API_KEY is not set (apps/backend/.env)');
   const { res, text } = await fetchText(url, { headers: { 'X-API-Key': key, '0xArchive-Version': '2026-10-01' } });
   return { status: res.status, body: text };
 };
@@ -53,7 +54,7 @@ export interface ArchiveOptions {
 export function fetchArchivedOpenInterest(options: ArchiveOptions = {}) {
   const page = options.page ?? archivePage;
   const now = options.now ?? Date.now;
-  const depthDays = options.depthDays ?? Number(process.env.OXARCHIVE_DEPTH_DAYS ?? 30);
+  const depthDays = options.depthDays ?? Number(30);
   return async (asset: string, startMs: number, endMs: number): Promise<OpenInterest> => {
     const store = options.store ?? getStore();
     const coin = asset.replace(/-USDC?$/i, '');
@@ -118,7 +119,7 @@ export type CoinalyzeGet = (path: string) => Promise<{ status: number; body: str
 
 let nextCallAt = 0;
 const coinalyzeGet: CoinalyzeGet = async (path) => {
-  const key = process.env.COINALYZE_API_KEY;
+  const key = COINALYZE_API_KEY;
   if (!key) throw new Error('COINALYZE_API_KEY is not set (apps/backend/.env)');
   // 40 calls a minute per key, and every symbol in a request counts as one.
   const wait = nextCallAt - Date.now();

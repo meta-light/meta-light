@@ -1,5 +1,6 @@
 import { getStore, type KvStore } from './store';
 import { fetchText } from './interval';
+import { BW_API_KEY } from '../../env';
 
 const BASE = 'https://api.blockworks.com/query';
 const DAY = 86_400_000;
@@ -11,7 +12,7 @@ const BATCH = 10;
 export type BlockworksGet = (path: string) => Promise<{ status: number; body: string }>;
 
 const blockworksGet: BlockworksGet = async (path) => {
-  const key = process.env.BW_API_KEY;
+  const key = BW_API_KEY;
   if (!key) throw new Error('BW_API_KEY is not set (apps/backend/.env)');
   const { res, text } = await fetchText(`${BASE}/${path}`, { headers: { 'X-Blockworks-API-Key': key } });
   return { status: res.status, body: text };

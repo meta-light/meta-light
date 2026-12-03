@@ -118,8 +118,8 @@ are out of scope.
 | WF05 | Optuna TPE + Walk-Forward | Bayesian parameter search, then out-of-sample validation | [source](./walkforward.ts) | [view](https://backtester.quantjourney.cloud/strategies/example-wf-05-optuna-tpe-optimization) |
 
 WF01 to WF03 default to `slice_diagnostics` mode, which scores in-sample
-slices of one full run. Set `QJ_WF_MODE=per_fold_refit` for true out-of-sample
-runs. WF04 and WF05 export the optimizer specs and an `evaluate()` scorer; the
+slices of one full run. Pass a `factory` to `WalkForwardEngine` for true
+out-of-sample runs (`per_fold_refit`). WF04 and WF05 export the optimizer specs and an `evaluate()` scorer; the
 optimizer itself (grid search, Optuna TPE) still has to be supplied.
 
 Results links go to the original Python runs on backtester.quantjourney.cloud.

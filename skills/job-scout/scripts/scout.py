@@ -432,7 +432,91 @@ def jobs_from_message(msg, channel):
     return hiring or job_from_structured(raw, msg, channel)
 
 
-def scrape_telegram(url, cfg):
+def _later_newer(row, later):
+    posted = row.get("posted") or ""
+    return bool(posted and any((r.get("posted") or "") > posted for r in later))
+
+
+def web3_rows(page):
+    rows = []
+    for m in re.finditer(r'<tr[^>]*data-jobid=(\d+)[\s\S]*?</tr>', page):
+        block, jid = m.group(0), m.group(1)
+        href = re.search(r'href="(/[^"]+/' + re.escape(jid) + r')"', block) or re.search(r'href="(/[^"]+)"', block)
+        if not href:
+            continue
+        title_m = re.search(r'<h2[^>]*>([\s\S]*?)</h2>', block)
+        company_m = re.search(r'<h3[^>]*>([\s\S]*?)</h3>', block)
+        posted_m = re.search(r'<time datetime="([^"]+)"', block)
+        loc_m = re.search(r'job-location-mobile[^>]*>([\s\S]{0,400})', block)
+        loc = strip_tags(loc_m.group(1).split("</div>")[0]) if loc_m else ""
+        loc = re.sub(r"^[^\w$]+", "", loc)
+        comp_m = re.search(r'cell-salary[\s\S]*?<p[^>]*>([\s\S]*?)</p>', block)
+        tags = [strip_tags(t) for t in re.findall(
+            r'my-badge(?:-muted)?[^>]*>\s*<a[^>]*>([\s\S]*?)</a>', block)]
+        rows.append(job(
+            strip_tags(title_m.group(1)) if title_m else "",
+            strip_tags(company_m.group(1)) if company_m else "",
+            urllib.parse.urljoin("https://web3.career/", href.group(1)),
+            loc, iso(posted_m.group(1)) if posted_m else None, "web3.career", tags,
+            comp=strip_tags(comp_m.group(1)) if comp_m else "", crypto_context=True,
+            work_mode="Remote" if re.search(r"remote", loc, re.I) else ""))
+    nxt = re.search(r'class="page-item next"[^>]*>\s*<a href="([^"]+)"', page)
+    return rows, (nxt.group(1) if nxt else None)
+
+
+def scrape_web3(url, cfg, seen):
+    """Newest-first HTML pages. Stop at a previously seen job, not at a pinned older ad."""
+    seen = seen or set()
+    max_age = int(cfg.get("max_age_days", 45))
+    cap = int(cfg.get("listing_max_pages", 25))
+    out, page_url, visited = [], url, set()
+    pages, stop = 0, "cap"
+    for _ in range(cap):
+        if page_url in visited:
+            stop = "loop"
+            break
+        visited.add(page_url)
+        pages += 1
+        rows, nxt = web3_rows(get(page_url))
+        if not rows:
+            stop = "empty"
+            break
+        stop_here = None
+        frontier_i, frontier_date = None, ""
+        for i, row in enumerate(rows):
+            later = rows[i + 1:]
+            pinned = _later_newer(row, later)
+            key = norm_url(row["url"])
+            if not pinned and key in seen:
+                stop_here, frontier_i, frontier_date = "seen", i, row.get("posted") or ""
+                break
+            if not pinned and row.get("posted"):
+                try:
+                    age = (NOW.date() - dt.date.fromisoformat(row["posted"])).days
+                except ValueError:
+                    age = None
+                if age is not None and age > max_age:
+                    stop_here = "age"
+                    break
+            if key not in seen:
+                out.append(row)
+        if stop_here == "seen":
+            for row in rows[frontier_i + 1:]:
+                if (row.get("posted") or "") < frontier_date or norm_url(row["url"]) in seen:
+                    continue
+                out.append(row)
+        if stop_here:
+            stop = stop_here
+            break
+        if not nxt:
+            stop = "end"
+            break
+        page_url = urllib.parse.urljoin(page_url, nxt)
+        time.sleep(0.35)
+    return out, "web3", {"pages": pages, "stop": stop}
+
+
+def scrape_telegram(url, cfg, seen=None):
     """Public t.me/s preview. Private t.me/c and t.me/+ links are reported, not fetched."""
     ref = tg_ref(url)
     if not ref:
@@ -443,6 +527,7 @@ def scrape_telegram(url, cfg):
     preview = f"https://t.me/s/{urllib.parse.quote(name)}"
     max_age = cfg.get("max_age_days", 45)
     cap = int(cfg.get("tg_max_pages", 10))
+    seen = seen or set()
     jobs, before, last_post = [], None, None
     for _ in range(cap):
         page = get(preview if not before else f"{preview}?before={before}")
@@ -462,7 +547,11 @@ def scrape_telegram(url, cfg):
                         continue
                 except ValueError:
                     pass
-            jobs.extend(jobs_from_message(m, name))
+            found = jobs_from_message(m, name)
+            hit = norm_url(m["url"]) in seen or any(norm_url(j["url"]) in seen for j in found)
+            jobs.extend(j for j in found if norm_url(j["url"]) not in seen)
+            if hit:
+                stale = True
         nxt = re.search(r'data-before="(\d+)"', page)
         if stale or not nxt:
             break
@@ -471,9 +560,13 @@ def scrape_telegram(url, cfg):
     return jobs, "telegram", {"last_post": last_post} if last_post else {}
 
 
-def scrape_source(url, cfg):
+def scrape_source(url, cfg, seen=None):
+    seen = seen or set()
     if tg_ref(url):
-        return scrape_telegram(url, cfg)
+        return scrape_telegram(url, cfg, seen)
+    host = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.")
+    if host == "web3.career" or host.endswith(".web3.career"):
+        return scrape_web3(url, cfg, seen)
     jobs, kind = scrape_board(url, cfg)
     return jobs, kind, {}
 
@@ -770,7 +863,7 @@ def cmd_run(a):
     status, all_jobs = {}, []
     sources = boards + channels
     with cf.ThreadPoolExecutor(max_workers=a.workers) as ex:
-        futs = {ex.submit(scrape_source, b, cfg): b for b in sources}
+        futs = {ex.submit(scrape_source, b, cfg, seen): b for b in sources}
         for f in cf.as_completed(futs):
             b = futs[f]
             try:
@@ -778,6 +871,8 @@ def cmd_run(a):
                 status[b] = {"kind": kind, "jobs": len(js), **(meta or {})}
                 all_jobs += js
                 extra = f"  last {meta.get('last_post')}" if meta.get("last_post") and not js else ""
+                if meta.get("stop"):
+                    extra += f"  stop={meta['stop']} p{meta.get('pages')}"
                 print(f"  {kind:<18} {len(js):>4}  {b}{extra}", file=sys.stderr)
             except Exception as e:  # noqa: BLE001
                 status[b] = {"kind": "error", "jobs": 0, "error": str(e)[:200]}
