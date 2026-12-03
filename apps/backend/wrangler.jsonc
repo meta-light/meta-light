@@ -43,7 +43,7 @@
   "vars": {
     "ENABLE_PAPER_WEATHER": "true",
     "ENABLE_PAPER_UPDOWN": "true",
-    "ENABLE_PAPER_P0": "false"
+    "ENABLE_PAPER_P0": "true"
   },
   "triggers": {
     "crons": ["* * * * *", "*/5 * * * *", "7 * * * *", "0 14 * * *"]
