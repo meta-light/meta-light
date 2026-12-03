@@ -12,9 +12,11 @@ export async function runLive(sql: Sql, now = Date.now(), log: (msg: string) => 
   const report: Record<string, unknown> = {};
   const notes = new Map<string, string>();
   if (ENABLED.paperWeather) report.weather = await weatherTick(sql, now, log);
-  const crypto = await cryptoTick(sql, now, log);
-  for (const s of crypto.skipped) notes.set(`crypto:${s.strategy}`, s.reason);
-  report.crypto = crypto;
+  if (ENABLED.paperCrypto) {
+    const crypto = await cryptoTick(sql, now, log);
+    for (const s of crypto.skipped) notes.set(`crypto:${s.strategy}`, s.reason);
+    report.crypto = crypto;
+  }
   for (const d of [cryptoDomain, weatherDomain, updownDomain, p0Catalog] as Pick<PaperDomain, 'id' | 'catalog'>[]) {
     await sql.run('DELETE FROM paper_strategies WHERE domain = ?', [d.id]);
     await insertRows(
