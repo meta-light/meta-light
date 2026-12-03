@@ -1,6 +1,6 @@
 import { insertRows, type Sql, upsert } from '../../database/sql';
 import { PAPER_CAPITAL } from '../../paper/monitor';
-import { fill, type FillParams, type MarketEvent, type Order, stats, type Trade } from './events';
+import { fee, fill, type FillParams, type MarketEvent, type Order, quoteAt, stats, type Trade } from './events';
 
 export const STAT_COLS = [
   'domain',
@@ -26,8 +26,33 @@ export const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0
 
 const ORDER_COLS = ['domain', 'strategy', 'market', 'outcome', 'label', 'side', 't', 'close_ms', 'price', 'contracts', 'fee', 'edge'] as const;
 
+/** `kelly` is full Kelly on the order's edge; a number is a flat share of NAV. */
+export type Sizing = 'kelly' | number;
+
+/** A book's NAV and free cash, with open orders held at cost. */
+async function orderBook(sql: Sql, domain: string, strategy: string): Promise<{ nav: number; cash: number }> {
+  const [r] = await sql.all<{ pnl: number; open: number }>(
+    `SELECT COALESCE(SUM(pnl), 0) AS pnl, COALESCE(SUM(CASE WHEN result IS NULL THEN contracts * price + fee END), 0) AS open
+     FROM paper_orders WHERE domain = ? AND strategy = ?`,
+    [domain, strategy],
+  );
+  const nav = PAPER_CAPITAL + r!.pnl;
+  return { nav, cash: nav - r!.open };
+}
+
+function sized(t: Trade, o: Order, ev: MarketEvent, p: FillParams, sizing: Sizing, book: { nav: number; cash: number }): Trade | null {
+  const q = quoteAt(o.outcome.quotes, o.t, p.maxStaleMs);
+  const available = (o.side === 'yes' ? q?.askSize : q?.bidSize) ?? 0;
+  const cost = t.price + t.fee / t.contracts;
+  const fraction = sizing === 'kelly' ? (o.edge ?? 0) / (1 - cost) : sizing;
+  const stake = Math.min(Math.max(fraction, 0) * book.nav, book.cash);
+  const contracts = Math.floor(Math.min(stake / cost, available) * 100) / 100;
+  return contracts > 0 ? { ...t, contracts, fee: Math.round(fee(ev.fee, contracts, t.price) * 10000) / 10000 } : null;
+}
+
 /**
- * Prices each order at the quote the strategy saw and records it. The key is one order per strategy, event and outcome,
+ * Prices each order at the quote the strategy saw and records it. With `sizing`, the book's NAV sets the stake, capped by
+ * its free cash and the size resting at the quote. The key is one order per strategy, event and outcome,
  * so an order a later check repeats is dropped, as the backtest only fills a strategy's first qualifying check.
  */
 export async function recordOrders(
@@ -38,11 +63,22 @@ export async function recordOrders(
   marketId: string,
   orders: readonly Order[],
   fills: FillParams,
+  sizing?: Sizing,
 ): Promise<number> {
+  if (!orders.length) return 0;
+  const book = sizing == null ? null : await orderBook(sql, domain, strategy);
+  const seen = new Set(
+    (await sql.all<{ outcome: string }>('SELECT outcome FROM paper_orders WHERE domain = ? AND strategy = ? AND market = ?', [domain, strategy, marketId])).map((r) => r.outcome),
+  );
   const rows = orders.flatMap((o) => {
+    if (seen.has(o.outcome.id)) return [];
     // fill() also settles; the outcome's result is a placeholder until the event resolves, so only its pricing is kept.
-    const t = fill(strategy, ev, o, fills);
-    return t ? [[domain, strategy, marketId, o.outcome.id, `${ev.market} ${ev.date} ${o.outcome.label}`, o.side, o.t, ev.closeMs, t.price, t.contracts, t.fee, t.edge ?? null]] : [];
+    const priced = fill(strategy, ev, o, fills);
+    const t = priced && book ? sized(priced, o, ev, fills, sizing!, book) : priced;
+    if (!t) return [];
+    seen.add(o.outcome.id);
+    if (book) book.cash -= t.contracts * t.price + t.fee;
+    return [[domain, strategy, marketId, o.outcome.id, `${ev.market} ${ev.date} ${o.outcome.label}`, o.side, o.t, ev.closeMs, t.price, t.contracts, t.fee, t.edge ?? null]];
   });
   return insertRows(sql, 'paper_orders', ORDER_COLS, rows, 'ON CONFLICT (domain, strategy, market, outcome) DO NOTHING');
 }
@@ -99,7 +135,7 @@ interface SettledOrder {
   pnl: number;
 }
 
-/** Today's `paper_stats` row per strategy from its settled orders; `since` is the day of its first order. */
+/** Today's `paper_stats` row per strategy from its settled orders, with open orders at cost; `since` is the day of its first order. */
 export async function writeOrderStats(sql: Sql, domain: string, now: number): Promise<number> {
   const rows = await sql.all<SettledOrder>(
     'SELECT strategy, market, label, side, t, close_ms, price, contracts, fee, result, pnl FROM paper_orders WHERE domain = ? AND result IS NOT NULL',
@@ -125,8 +161,10 @@ export async function writeOrderStats(sql: Sql, domain: string, now: number): Pr
   }
   const day = isoDay(now);
   const stat = firsts.map((f) => {
-    const s = stats(byStrategy.get(f.strategy)!);
-    return [domain, f.strategy, 'all', day, isoDay(f.first), s.trades, finite(s.pnl), finite(s.roi), null, null, finite(s.winRate), finite(s.maxDrawdown), finite(s.sharpe), now];
+    const trades = byStrategy.get(f.strategy)!;
+    const s = stats(trades);
+    const staked = trades.reduce((sum, t) => sum + t.contracts * t.price + t.fee, 0);
+    return [domain, f.strategy, 'all', day, isoDay(f.first), s.trades, finite(s.pnl), finite(s.pnl / staked), finite(s.pnl / PAPER_CAPITAL), null, finite(s.winRate), finite(s.maxDrawdown), finite(s.sharpe), now];
   });
   return insertRows(sql, 'paper_stats', STAT_COLS, stat, upsert(STAT_KEYS, STAT_COLS));
 }
@@ -139,7 +177,15 @@ export const settleWeather = (sql: Sql, now: number): Promise<number> =>
   });
 
 // `since` starts on the first live rebalance, so the replay rows from before live paper drop out of the monitor's history.
-export async function writeNavStats(sql: Sql, domain: string, strategy: string, first: boolean, nav: number, now: number): Promise<void> {
+export async function writeNavStats(
+  sql: Sql,
+  domain: string,
+  strategy: string,
+  first: boolean,
+  nav: number,
+  now: number,
+  holdSince: (since: string) => Promise<number | null> = async () => null,
+): Promise<void> {
   const day = isoDay(now);
   const [latest] = first
     ? []
@@ -166,7 +212,7 @@ export async function writeNavStats(sql: Sql, domain: string, strategy: string, 
     sql,
     'paper_stats',
     STAT_COLS,
-    [[domain, strategy, 'all', day, since, n, finite(nav - PAPER_CAPITAL), null, finite(totalReturn), null, null, finite(maxDrawdown), finite(sharpe), now]],
+    [[domain, strategy, 'all', day, since, n, finite(nav - PAPER_CAPITAL), null, finite(totalReturn), finite(await holdSince(since)), null, finite(maxDrawdown), finite(sharpe), now]],
     upsert(STAT_KEYS, STAT_COLS),
   );
 }

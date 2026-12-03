@@ -7,6 +7,7 @@ import { kalshiEvents } from '../data/kalshi';
 import { DEFAULT_MODEL } from '../toolkit/forecast-model';
 import { polymarketEvents } from '../data/polymarket';
 import { backtest, cityData } from './event-run';
+import type { Sizing } from './live';
 import { v3Lineup } from '../strategies/weather/v3';
 import { v4Lineup } from '../strategies/weather/v4';
 import type { WeatherStrategy } from '../toolkit/weather-events';
@@ -20,6 +21,8 @@ const PAPER_FILLS: FillParams = { stake: 10, maxStaleMs: 3_600_000, halfSpread: 
  * is a shadow: its model still loses to the market on Brier (plan.md, Weather round 2).
  */
 export const WEATHER_PAPER = ['v3-d-2@6', 'v3-fav-2', 'v4-d-2-edge-0.06'];
+// v3 has no probability to size from, so its bets are a flat share of NAV.
+export const WEATHER_SIZING: Record<string, Sizing> = { 'v3-d-2@6': 0.005, 'v3-fav-2': 0.005, 'v4-d-2-edge-0.06': 'kelly' };
 
 export interface WeatherPaperReport {
   events: number;
@@ -39,13 +42,13 @@ export const weatherDomain: PaperDomain<WeatherPaperReport> = {
 function weatherCatalog(): StrategyInfo[] {
   const on = ENABLED.paperWeather;
   const { strategies, skipped } = weatherStrategies(WEATHER_PAPER);
-  const shared = { venues: ['polymarket'], fills: PAPER_FILLS, model: DEFAULT_MODEL, warmupDays: WEATHER_WARMUP_DAYS };
+  const shared = { venues: ['polymarket'], model: DEFAULT_MODEL, warmupDays: WEATHER_WARMUP_DAYS };
   return [
     ...strategies.map((s) => ({
       strategy: s.name,
       enabled: on,
       note: on ? null : 'ENABLED.paperWeather is off in config.ts',
-      params: { ...s.params, ...shared },
+      params: { sizing: WEATHER_SIZING[s.name], ...s.params, ...shared },
     })),
     ...skipped.map((s) => ({ strategy: s.strategy, enabled: false, note: s.reason, params: shared })),
   ];

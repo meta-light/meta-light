@@ -6,6 +6,8 @@ export interface PaperStat {
   trades: number;
   nav: number | null;
   totalReturn: number | null;
+  /** ROI on stake; missing until the backend that reports it is deployed. */
+  roi?: number | null;
   holdReturn: number | null;
   maxDrawdown: number | null;
   sharpe: number | null;
@@ -57,3 +59,8 @@ export async function load<T>(path: string): Promise<T | string> {
 }
 
 export const isStaked = (domain: string) => domain === 'weather' || domain === 'updown';
+
+// Staked rows without a NAV carry ROI on stake in totalReturn.
+export const navReturn = (s: PaperStat) => (isStaked(s.domain) && s.nav == null ? null : s.totalReturn);
+export const stakeRoi = (s: PaperStat) => s.roi ?? (s.nav == null ? s.totalReturn : null);
+export const drawdown = (s: PaperStat) => (isStaked(s.domain) ? usd(s.maxDrawdown) : pct(s.maxDrawdown));

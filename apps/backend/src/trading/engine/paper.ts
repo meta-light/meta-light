@@ -142,9 +142,17 @@ const PAPER_OFF: Record<string, string> = {
     'its 1m replay since PAPER_START grows every day and alone took the run past 256 MiB; -83% in its first 16 days (plan.md, Paper RAM 2026-12-02)',
 };
 
+// The default universe and source cannot run these: one needs more than three perps to rank, the other Hyperliquid's spot and perp pairs.
+const PAPER_PLAN: Record<string, (e: StrategyEntry) => PaperPlan> = {
+  'funding-carry': () => ({ assets: BASKET, source: 'binance' }),
+  'cash-carry': (e) => ({ assets: e.config.instruments, source: 'hyperliquid' }),
+};
+
 export function paperPlan(e: StrategyEntry): PaperPlan | string {
   if (PAPER_OFF[e.id]) return PAPER_OFF[e.id];
   if (e.assetClass) return `built for ${e.assetClass}`;
+  const override = PAPER_PLAN[e.id];
+  if (override) return override(e);
   if (e.fixedUniverse) {
     const source = e.config.source as Source;
     if (!SOURCES.includes(source)) return `fixed universe (${e.config.instruments.join(', ')}) with no bar source`;

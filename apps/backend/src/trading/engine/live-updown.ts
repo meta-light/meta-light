@@ -1,7 +1,7 @@
 import type { Sql } from '../../database/sql';
 import { summarize, type Book } from '../../collect/updown';
 import { getJsonText } from '../data/interval';
-import { recordOrders, settleOrders } from './live';
+import { recordOrders, settleOrders, type Sizing } from './live';
 import type { FillParams } from './events';
 import { DEFAULT_REF, type PriceSeries, type RefParams, type UpDownEvent, UpDownView } from '../toolkit/updown-events';
 import { type FairValueRule, updownLineup } from '../strategies/binaries/updown';
@@ -13,6 +13,7 @@ const LIVE_FILLS: FillParams = { stake: 10, maxStaleMs: MIN, halfSpread: 0 };
 
 /** Observation only: no Up/Down model beat the market's Brier in round 2 (plan.md, Up/Down round 2). */
 export const UPDOWN_LIVE = ['updown-base', 'updown-late'];
+export const UPDOWN_SIZING: Sizing = 'kelly';
 
 interface GammaMarket {
   outcomes: string;
@@ -83,7 +84,7 @@ export async function updownTick(sql: Sql, minuteStart: number): Promise<number>
       getJsonText<Book>(`https://clob.polymarket.com/book?token_id=${up}`),
       btc1s(openMs - REF.volLookbackMs - MIN, t),
     ]);
-    const { bestBid, bestAsk } = summarize(book);
+    const { bestBid, bestAsk, bidSize, askSize } = summarize(book);
     const event: UpDownEvent = {
       venue: 'polymarket',
       market: 'BTC-USD-15m',
@@ -93,13 +94,13 @@ export async function updownTick(sql: Sql, minuteStart: number): Promise<number>
       closeMs,
       strike: null,
       ...(ev!.description?.includes('TWAP') && { twapMs: MIN }),
-      outcomes: [{ id: up, label: 'Up', result: 0, quotes: [{ t, bid: bestBid, ask: bestAsk }] }],
+      outcomes: [{ id: up, label: 'Up', result: 0, quotes: [{ t, bid: bestBid, ask: bestAsk, bidSize, askSize }] }],
       fee: { venue: 'polymarket', rate: m.feesEnabled === false ? 0 : (m.feeSchedule?.rate ?? 0) },
     };
     const view = new UpDownView(event, series, REF, LIVE_FILLS);
     for (const s of strategies) {
       const orders = s.decide(view).filter((o) => o.t === t);
-      recorded += await recordOrders(sql, 'updown', s.name, event, slug, orders, LIVE_FILLS);
+      recorded += await recordOrders(sql, 'updown', s.name, event, slug, orders, LIVE_FILLS, UPDOWN_SIZING);
     }
   }
   return recorded;

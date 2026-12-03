@@ -11,10 +11,14 @@ export interface PaperStat {
   since: string;
   trades: number;
   nav: number | null;
-  /** Return on NAV for crypto and p0 books; weather and up/down books stake per trade, so theirs is ROI on stake. */
+  /** Return on NAV; ROI on stake for weather and up/down rows from before those books had a NAV. */
   totalReturn: number | null;
+  /** P&L over everything staked, fees included; weather and up/down only. */
+  roi: number | null;
   holdReturn: number | null;
+  /** Share of NAV for crypto and p0, dollars for weather and up/down. */
   maxDrawdown: number | null;
+  /** Null until the book has run 30 days. */
   sharpe: number | null;
   updatedAt: number;
 }
@@ -86,6 +90,8 @@ interface StatRow {
   updated_at: number;
 }
 
+const SHARPE_MIN_MS = 30 * 86_400_000;
+
 const toStat = (r: StatRow): PaperStat => ({
   domain: r.domain,
   strategy: r.strategy,
@@ -94,26 +100,31 @@ const toStat = (r: StatRow): PaperStat => ({
   trades: r.trades,
   nav: r.total_return == null ? null : PAPER_CAPITAL * (1 + r.total_return),
   totalReturn: r.total_return ?? r.roi,
+  roi: r.roi,
   holdReturn: r.hold_return,
   maxDrawdown: r.max_drawdown,
-  sharpe: r.sharpe,
+  sharpe: Date.parse(r.day) - Date.parse(r.since) >= SHARPE_MIN_MS ? r.sharpe : null,
   updatedAt: r.updated_at,
 });
 
-/** Paper books of every market: each strategy's latest stats, the daily history behind them, and the last run's weights. */
+/** Paper books that are on in the catalog: each strategy's latest stats, the daily history behind them, and the last run's weights. */
 export async function paperMonitor(sql: Sql): Promise<PaperMonitor> {
-  const rows = await sql.all<StatRow>(
-    `SELECT domain, strategy, day, since, trades, roi, total_return, hold_return, max_drawdown, sharpe, updated_at
-     FROM paper_stats WHERE scope = 'all' ORDER BY domain, strategy, day`,
-  );
+  const strategies = (await sql.all<CatalogRow>(`SELECT ${CATALOG} FROM paper_strategies ORDER BY domain, strategy`)).map(toStrategy);
+  const on = new Set(strategies.filter((s) => s.enabled).map((s) => `${s.domain}:${s.strategy}`));
+  const shown = (s: { domain: string; strategy: string }) => strategies.length === 0 || on.has(`${s.domain}:${s.strategy}`);
+  const rows = (
+    await sql.all<StatRow>(
+      `SELECT domain, strategy, day, since, trades, roi, total_return, hold_return, max_drawdown, sharpe, updated_at
+       FROM paper_stats WHERE scope = 'all' ORDER BY domain, strategy, day`,
+    )
+  ).filter(shown);
   const latest = new Map<string, PaperStat>();
   for (const s of rows.map(toStat)) latest.set(`${s.domain}:${s.strategy}`, s);
   // Live paper restarts `since`; rows from the replay before it belong to another run.
   const history = rows.map(toStat).filter((s) => s.since === latest.get(`${s.domain}:${s.strategy}`)!.since);
-  const positions = await sql.all<PaperPosition>(
-    `SELECT domain, strategy, asset, weight, day FROM paper_positions ORDER BY domain, strategy, asset`,
-  );
-  const strategies = (await sql.all<CatalogRow>(`SELECT ${CATALOG} FROM paper_strategies ORDER BY domain, strategy`)).map(toStrategy);
+  const positions = (
+    await sql.all<PaperPosition>(`SELECT domain, strategy, asset, weight, day FROM paper_positions ORDER BY domain, strategy, asset`)
+  ).filter(shown);
   return {
     capital: PAPER_CAPITAL,
     latest: [...latest.values()].sort(
@@ -156,8 +167,9 @@ export async function paperDetail(sql: Sql, domain: string, strategy: string): P
      FROM paper_stats WHERE domain = ? AND strategy = ? ORDER BY day`,
     key,
   );
+  const since = rows.findLast((r) => r.scope === 'all')?.since;
   const last = new Map<string, StatRow>();
-  for (const r of rows) if (r.scope !== 'all') last.set(r.scope!, r);
+  for (const r of rows) if (r.scope !== 'all' && r.since === since) last.set(r.scope!, r);
   const positions = await sql.all<PaperPosition>(
     `SELECT domain, strategy, asset, weight, day FROM paper_positions WHERE domain = ? AND strategy = ? ORDER BY asset`,
     key,
@@ -167,7 +179,7 @@ export async function paperDetail(sql: Sql, domain: string, strategy: string): P
     domain,
     strategy,
     info: info ?? null,
-    history: rows.filter((r) => r.scope === 'all' && r.since === rows.findLast((x) => x.scope === 'all')?.since).map(toStat),
+    history: rows.filter((r) => r.scope === 'all' && r.since === since).map(toStat),
     scopes: [...last.values()].map((r) => ({ ...toStat(r), scope: r.scope! })).sort((a, b) => a.scope.localeCompare(b.scope)),
     positions,
     trades: await trades(sql, domain, strategy),

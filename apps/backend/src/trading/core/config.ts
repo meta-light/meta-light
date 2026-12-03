@@ -155,7 +155,7 @@ export const PARAMS = {
   },
   'bollinger-bands': {
     mode: LONG_FLAT,
-    threshold: LEGACY.Bollinger_Bands.threshold,
+    threshold: 0.3,
     cap: 0.5,
     ...SIGNALS.bollinger,
   },
@@ -182,7 +182,7 @@ export const PARAMS = {
   },
   'pattern-recognition': {
     mode: LONG_FLAT,
-    threshold: LEGACY.Pattern_Recognition.threshold,
+    threshold: 0.1,
     cap: 0.5,
   },
   'mean-reversion': {
@@ -469,7 +469,7 @@ export const PARAMS = {
   },
   'funding-carry': { lookback: 168, every: 24, perSide: 3, minSpreadApr: 0.1 },
   // APRs are annualized trailing funding; entry has to cover fees and spread on both legs, both ways.
-  'cash-carry': { lookback: 168, entryApr: 0.15, exitApr: 0.05, gross: 1 },
+  'cash-carry': { lookback: 168, entryApr: 0.08, exitApr: 0.05, gross: 1 },
   'funding-carry-neutral': {
     lookback: 168, every: 24, perSide: 3, minSpreadApr: 0.1,
     sizing: 'beta' as Sizing, riskLookback: 720, minDollarVolume: 1e6, benchmark: 'BTC-USD',
