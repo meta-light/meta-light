@@ -1,4 +1,5 @@
 import { insertRows, type Sql, upsert } from '../../database/sql';
+import { PAPER_CAPITAL } from '../../paper/monitor';
 import { fill, type FillParams, type MarketEvent, type Order, stats, type Trade } from './events';
 
 export const STAT_COLS = [
@@ -136,3 +137,36 @@ export const settleWeather = (sql: Sql, now: number): Promise<number> =>
     const [row] = await sql.all<{ results: string | null }>("SELECT results FROM weather_events WHERE venue = 'polymarket' AND event_id = ?", [eventId]);
     return row?.results ? (JSON.parse(row.results) as Record<string, 0 | 1>) : null;
   });
+
+// `since` starts on the first live rebalance, so the replay rows from before live paper drop out of the monitor's history.
+export async function writeNavStats(sql: Sql, domain: string, strategy: string, first: boolean, nav: number, now: number): Promise<void> {
+  const day = isoDay(now);
+  const [latest] = first
+    ? []
+    : await sql.all<{ since: string }>("SELECT since FROM paper_stats WHERE domain = ? AND strategy = ? AND scope = 'all' ORDER BY day DESC LIMIT 1", [domain, strategy]);
+  const since = latest?.since ?? day;
+  const prior = await sql.all<{ total_return: number | null }>(
+    "SELECT total_return FROM paper_stats WHERE domain = ? AND strategy = ? AND scope = 'all' AND since = ? AND day < ? ORDER BY day",
+    [domain, strategy, since, day],
+  );
+  const navs = [...prior.flatMap((r) => (r.total_return == null ? [] : [PAPER_CAPITAL * (1 + r.total_return)])), nav];
+  let peak = PAPER_CAPITAL;
+  let maxDrawdown = 0;
+  for (const n of [PAPER_CAPITAL, ...navs]) {
+    peak = Math.max(peak, n);
+    maxDrawdown = Math.min(maxDrawdown, n / peak - 1);
+  }
+  const rets = [PAPER_CAPITAL, ...navs].slice(1).map((n, i) => n / [PAPER_CAPITAL, ...navs][i]! - 1);
+  const mean = rets.reduce((s, r) => s + r, 0) / (rets.length || 1);
+  const sd = Math.sqrt(rets.reduce((s, r) => s + (r - mean) ** 2, 0) / Math.max(rets.length - 1, 1));
+  const sharpe = rets.length > 1 && sd > 0 ? (mean / sd) * Math.sqrt(365) : null;
+  const [{ n } = { n: 0 }] = await sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM paper_fills WHERE domain = ? AND strategy = ? AND t >= ?", [domain, strategy, since]);
+  const totalReturn = nav / PAPER_CAPITAL - 1;
+  await insertRows(
+    sql,
+    'paper_stats',
+    STAT_COLS,
+    [[domain, strategy, 'all', day, since, n, finite(nav - PAPER_CAPITAL), null, finite(totalReturn), null, null, finite(maxDrawdown), finite(sharpe), now]],
+    upsert(STAT_KEYS, STAT_COLS),
+  );
+}

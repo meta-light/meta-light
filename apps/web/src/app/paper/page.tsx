@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { href, key, load, pct, summary, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from './format';
+import { href, isStaked, key, load, pct, summary, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from './format';
 import { Spark, Status } from './shared';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ interface PaperMonitor {
   strategies?: PaperStrategy[];
 }
 
-const MARKETS: Record<string, string> = { crypto: 'Crypto', weather: 'Weather', updown: 'Up/Down' };
+const MARKETS: Record<string, string> = { crypto: 'Crypto', weather: 'Weather', updown: 'Up/Down', p0: 'P0 loops' };
 const marketName = (domain: string) => MARKETS[domain] ?? domain;
 
 const cell = 'px-3 py-2.5';
@@ -51,14 +51,14 @@ function Book({ s, info, curve, staked }: { s: PaperStat; info: PaperStrategy | 
 }
 
 function Market({ domain, books, info, curves }: { domain: string; books: PaperStat[]; info: Map<string, PaperStrategy>; curves: Map<string, number[]> }) {
-  const staked = domain !== 'crypto';
+  const staked = isStaked(domain);
   const th = 'px-3 py-2 font-normal';
   return (
     <section className="mt-10">
       <h2 className="mb-2 flex items-baseline gap-3 px-3">
         <span className="text-green-400">{marketName(domain)}</span>
         <span className="text-xs text-gray-600">
-          {books.length} {books.length === 1 ? 'book' : 'books'} · {staked ? 'ROI on stake' : 'return on NAV vs buy & hold'}
+          {books.length} {books.length === 1 ? 'book' : 'books'} · {staked ? 'ROI on stake' : domain === 'crypto' ? 'return on NAV vs buy & hold' : 'return on NAV'}
         </span>
       </h2>
       <div className="overflow-x-auto">
@@ -127,7 +127,7 @@ export default async function PaperPage() {
         <header className="px-3">
           <h1 className="text-xl text-green-400">Paper books</h1>
           <p className="mt-2 max-w-2xl text-gray-500">
-            Crypto books start with ${data.capital.toLocaleString()} each; weather and up/down books show ROI on stake. Returns are since each book&apos;s start
+            Crypto and P0 books start with ${data.capital.toLocaleString()} each; weather and up/down books show ROI on stake. Returns are since each book&apos;s start
             {asOf && `, as of ${asOf}`}. Open a strategy for its params, positions, history and trades.
           </p>
         </header>

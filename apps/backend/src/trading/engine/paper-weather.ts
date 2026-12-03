@@ -1,5 +1,5 @@
 import { insertRows, upsert } from '../../database/sql';
-import { enabled } from '../../env';
+import { ENABLED } from '../core/config';
 import { type DomainResult, finite, type PaperContext, type PaperDomain, type StrategyInfo } from './paper';
 import { CITIES, type Venue } from '../data/stations';
 import { stats, type FillParams, type Stats, type Trade } from './events';
@@ -31,20 +31,20 @@ export interface WeatherPaperReport {
 
 export const weatherDomain: PaperDomain<WeatherPaperReport> = {
   id: 'weather',
-  enabled: () => enabled('ENABLE_PAPER_WEATHER'),
+  enabled: () => ENABLED.paperWeather,
   catalog: weatherCatalog,
   run: paperWeather,
 };
 
 function weatherCatalog(): StrategyInfo[] {
-  const on = enabled('ENABLE_PAPER_WEATHER');
+  const on = ENABLED.paperWeather;
   const { strategies, skipped } = weatherStrategies(WEATHER_PAPER);
   const shared = { venues: ['polymarket'], fills: PAPER_FILLS, model: DEFAULT_MODEL, warmupDays: WEATHER_WARMUP_DAYS };
   return [
     ...strategies.map((s) => ({
       strategy: s.name,
       enabled: on,
-      note: on ? null : 'ENABLE_PAPER_WEATHER is off',
+      note: on ? null : 'ENABLED.paperWeather is off in config.ts',
       params: { ...s.params, ...shared },
     })),
     ...skipped.map((s) => ({ strategy: s.strategy, enabled: false, note: s.reason, params: shared })),

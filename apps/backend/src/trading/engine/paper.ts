@@ -1,5 +1,6 @@
 import { insertRows, type Sql, upsert } from '../../database/sql';
 import { assetsFor, CRYPTO_COSTS, perpFunding, sliceFrom, summarize, UNIVERSE, WARMUP_DAYS } from '../toolkit/backtest';
+import { ENABLED } from '../core/config';
 import { createFetchBars, type Source, SOURCES } from '../data';
 import { hyperliquidPairs, resolvePair } from '../data/hyperliquid';
 import { recordedOpenInterest } from '../data/open-interest';
@@ -136,6 +137,7 @@ const PAPER_OFF: Record<string, string> = {
   'pairs-ratio-zscore': 'no edge on daily bars since 2020 (plan.md, 2026-12-01)',
   'intraday-30m-stop-breakout': 'lost 99.7% out of sample in the survey (plan.md, 2026-12-01)',
   'xs-momentum-neutral': 'no edge at 30, 90 or 180 day lookbacks on Binance since 2023-06 (plan.md, 2026-12-01)',
+  'quarterly-te-cost-gate': 'picks the top 3 of the 3 paper coins, so it always holds all of them (plan.md, 2026-12-03)',
   'intraday-1m-ema-scalp':
     'its 1m replay since PAPER_START grows every day and alone took the run past 256 MiB; -83% in its first 16 days (plan.md, Paper RAM 2026-12-02)',
 };
@@ -164,22 +166,22 @@ async function perpMaxLeverage(assets: readonly string[], log: (msg: string) => 
   }
 }
 
-export const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => true, catalog: cryptoCatalog, run: paperCrypto };
+export const cryptoDomain: PaperDomain<PaperReport['crypto']> = { id: 'crypto', enabled: () => ENABLED.paperCrypto, catalog: cryptoCatalog, run: paperCrypto };
 
 function cryptoCatalog(): StrategyInfo[] {
   return [...REGISTRY.values()].map((e) => {
     const plan = paperPlan(e);
     const c = e.config;
-    const on = typeof plan !== 'string';
+    const off = typeof plan === 'string' ? plan : ENABLED.paperCrypto ? null : 'ENABLED.paperCrypto is off in config.ts';
     return {
       strategy: e.id,
-      enabled: on,
-      note: on ? null : plan,
+      enabled: off === null,
+      note: off,
       params: {
         mode: e.mode,
         interval: c.granularity ?? '1d',
-        source: on ? plan.source : c.source,
-        assets: on ? plan.assets : c.instruments,
+        source: typeof plan === 'string' ? c.source : plan.source,
+        assets: typeof plan === 'string' ? c.instruments : plan.assets,
         ...(c.params && { params: c.params }),
         ...(c.rebalancePolicy && { rebalancePolicy: c.rebalancePolicy }),
         ...(c.riskModel && { riskModel: c.riskModel }),
