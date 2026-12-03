@@ -6,7 +6,7 @@ import { recordedOpenInterest } from '../data/open-interest';
 import { toMs } from './metrics/series';
 import { REGISTRY } from './registry';
 import { type FetchBars, runStrategy } from './run';
-import { finite, isoDay, STAT_COLS, STAT_KEYS } from './live';
+import { isoDay, writeNavStats } from './live';
 import { FILL_COLS, lastWeights, paperPlan, POSITION_COLS } from './paper';
 
 const DAY = 86_400_000;
@@ -111,38 +111,5 @@ async function rebalance(sql: Sql, strategy: string, weights: [string, number][]
   await insertRows(sql, 'paper_fills', FILL_COLS, fills, upsert(['domain', 'strategy', 't', 'asset', 'side'], FILL_COLS));
   await sql.run("DELETE FROM paper_positions WHERE domain = 'crypto' AND strategy = ?", [strategy]);
   await insertRows(sql, 'paper_positions', POSITION_COLS, weights.map(([a, w]) => ['crypto', strategy, a, isoDay(barClose), w, now]));
-  await writeNavStats(sql, strategy, first, [...held].reduce((s, [a, q]) => s + (a === CASH ? q : q * px(a)), 0), now);
-}
-
-// `since` starts on the first live rebalance, so the replay rows from before live paper drop out of the monitor's history.
-async function writeNavStats(sql: Sql, strategy: string, first: boolean, nav: number, now: number): Promise<void> {
-  const day = isoDay(now);
-  const [latest] = first
-    ? []
-    : await sql.all<{ since: string }>("SELECT since FROM paper_stats WHERE domain = 'crypto' AND strategy = ? AND scope = 'all' ORDER BY day DESC LIMIT 1", [strategy]);
-  const since = latest?.since ?? day;
-  const prior = await sql.all<{ total_return: number | null }>(
-    "SELECT total_return FROM paper_stats WHERE domain = 'crypto' AND strategy = ? AND scope = 'all' AND since = ? AND day < ? ORDER BY day",
-    [strategy, since, day],
-  );
-  const navs = [...prior.flatMap((r) => (r.total_return == null ? [] : [CAPITAL * (1 + r.total_return)])), nav];
-  let peak = CAPITAL;
-  let maxDrawdown = 0;
-  for (const n of [CAPITAL, ...navs]) {
-    peak = Math.max(peak, n);
-    maxDrawdown = Math.min(maxDrawdown, n / peak - 1);
-  }
-  const rets = [CAPITAL, ...navs].slice(1).map((n, i) => n / [CAPITAL, ...navs][i]! - 1);
-  const mean = rets.reduce((s, r) => s + r, 0) / (rets.length || 1);
-  const sd = Math.sqrt(rets.reduce((s, r) => s + (r - mean) ** 2, 0) / Math.max(rets.length - 1, 1));
-  const sharpe = rets.length > 1 && sd > 0 ? (mean / sd) * Math.sqrt(365) : null;
-  const [{ n } = { n: 0 }] = await sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM paper_fills WHERE domain = 'crypto' AND strategy = ? AND t >= ?", [strategy, since]);
-  const totalReturn = nav / CAPITAL - 1;
-  await insertRows(
-    sql,
-    'paper_stats',
-    STAT_COLS,
-    [['crypto', strategy, 'all', day, since, n, finite(nav - CAPITAL), null, finite(totalReturn), null, null, finite(maxDrawdown), finite(sharpe), now]],
-    upsert(STAT_KEYS, STAT_COLS),
-  );
+  await writeNavStats(sql, 'crypto', strategy, first, [...held].reduce((s, [a, q]) => s + (a === CASH ? q : q * px(a)), 0), now);
 }

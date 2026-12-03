@@ -3,6 +3,7 @@ import { DAILY_JOBS, FAST_JOBS, HOURLY_JOBS, runJobs } from './src/collect/colle
 import { WEATHER_FAST_JOBS, WEATHER_HOURLY_JOBS } from './src/collect/weather';
 import { enabled } from './src/env';
 import { settleWeather, writeOrderStats } from './src/trading/engine/live';
+import { p0Tick } from './src/trading/engine/live-p0';
 import { settleUpdown, updownTick } from './src/trading/engine/live-updown';
 import { ensureRecorder } from './src/database/recorder';
 import type { Sql } from './src/database/sql';
@@ -121,6 +122,9 @@ export default {
     }
     const results = await runJobs(sql, cronJobs(controller.cron), now);
     for (const r of results) console.log(`${r.ok ? 'ok' : 'FAIL'} ${r.job} ${r.rows} rows ${r.ms}ms ${r.error ?? ''}`);
+    if (controller.cron === FAST_CRON && enabled('ENABLE_PAPER_P0')) {
+      console.log(`p0 ${await p0Tick(sql, now).then((l) => l.join('; '), (e: Error) => `FAIL ${e.message}`)}`);
+    }
     if (controller.cron !== HOURLY_CRON) return;
     for (const [domain, settle] of [['updown', settleUpdown], ['weather', settleWeather]] as const) {
       console.log(`${domain} settled ${await settle(sql, now)}, stats ${await writeOrderStats(sql, domain, now)}`);

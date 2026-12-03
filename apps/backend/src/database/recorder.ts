@@ -115,6 +115,35 @@ CREATE TABLE IF NOT EXISTS paper_holdings (
   PRIMARY KEY (domain, strategy, asset)
 );
 
+CREATE TABLE IF NOT EXISTS paper_loops (
+  strategy text PRIMARY KEY,
+  cash real NOT NULL,
+  cooldown_until integer NOT NULL,
+  position text,
+  updated_at integer NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS p0_rates (
+  t integer NOT NULL,
+  supply_bank text NOT NULL,
+  borrow_bank text NOT NULL,
+  grp text NOT NULL,
+  supply_symbol text NOT NULL,
+  borrow_symbol text NOT NULL,
+  supply_apy real NOT NULL,
+  borrow_apy real NOT NULL,
+  supply_accrual real NOT NULL,
+  borrow_accrual real NOT NULL,
+  supply_price real NOT NULL,
+  borrow_price real NOT NULL,
+  utilization real NOT NULL,
+  asset_maint real NOT NULL,
+  liability_maint real NOT NULL,
+  max_leverage real NOT NULL,
+  size_usd real NOT NULL,
+  PRIMARY KEY (t, supply_bank, borrow_bank)
+);
+
 CREATE TABLE IF NOT EXISTS updown_books (
   asset text NOT NULL,
   open_ms integer NOT NULL,

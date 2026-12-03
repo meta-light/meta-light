@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { load, pct, show, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from '../../format';
+import { isStaked, load, pct, show, tone, usd, type PaperPosition, type PaperStat, type PaperStrategy } from '../../format';
 import { Spark, Status } from '../../shared';
 
 export const dynamic = 'force-dynamic';
@@ -194,7 +194,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ domai
     );
   }
   const last = data.history.at(-1);
-  const staked = data.domain !== 'crypto';
+  const staked = isStaked(data.domain);
 
   return (
     <main className="min-h-screen bg-black p-6 font-mono text-sm text-gray-200">
