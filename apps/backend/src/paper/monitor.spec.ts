@@ -97,6 +97,7 @@ describe('paperPlan', () => {
         'pairs-ratio-zscore',
         'intraday-30m-stop-breakout',
         'intraday-1m-ema-scalp',
+        'quarterly-te-cost-gate',
         'xs-momentum-neutral',
         ...skipped.filter((id) => id.startsWith('fx-')),
       ].sort(),
