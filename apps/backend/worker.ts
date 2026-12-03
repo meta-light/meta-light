@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { DAILY_JOBS, FAST_JOBS, HOURLY_JOBS, runJobs } from './src/collect/collectors';
 import { WEATHER_FAST_JOBS, WEATHER_HOURLY_JOBS } from './src/collect/weather';
-import { enabled } from './src/env';
+import { ENABLED } from './src/trading/core/config';
 import { settleWeather, writeOrderStats } from './src/trading/engine/live';
 import { p0Tick } from './src/trading/engine/live-p0';
 import { settleUpdown, updownTick } from './src/trading/engine/live-updown';
@@ -24,7 +24,7 @@ const MINUTE_CRON = '* * * * *';
 const DAILY_CRON = '0 14 * * *';
 
 function cronJobs(cron: string) {
-  const weather = enabled('ENABLE_PAPER_WEATHER');
+  const weather = ENABLED.paperWeather;
   if (cron === FAST_CRON) return { ...FAST_JOBS, ...(weather && WEATHER_FAST_JOBS) };
   if (cron === HOURLY_CRON) return { ...HOURLY_JOBS, ...(weather && WEATHER_HOURLY_JOBS) };
   if (cron === DAILY_CRON) return DAILY_JOBS;
@@ -117,12 +117,12 @@ export default {
     await ensureRecorder(sql);
     const now = controller.scheduledTime;
     if (controller.cron === MINUTE_CRON) {
-      if (enabled('ENABLE_PAPER_UPDOWN')) console.log(`updown ${await updownTick(sql, now)} orders`);
+      if (ENABLED.paperUpdown) console.log(`updown ${await updownTick(sql, now)} orders`);
       return;
     }
     const results = await runJobs(sql, cronJobs(controller.cron), now);
     for (const r of results) console.log(`${r.ok ? 'ok' : 'FAIL'} ${r.job} ${r.rows} rows ${r.ms}ms ${r.error ?? ''}`);
-    if (controller.cron === FAST_CRON && enabled('ENABLE_PAPER_P0')) {
+    if (controller.cron === FAST_CRON && ENABLED.paperP0) {
       console.log(`p0 ${await p0Tick(sql, now).then((l) => l.join('; '), (e: Error) => `FAIL ${e.message}`)}`);
     }
     if (controller.cron !== HOURLY_CRON) return;

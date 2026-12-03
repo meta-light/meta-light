@@ -1,5 +1,5 @@
 import { insertRows, type Sql, upsert } from '../../database/sql';
-import { enabled } from '../../env';
+import { ENABLED } from '../core/config';
 import { PAPER_CAPITAL } from '../../paper/monitor';
 import { getJsonText } from '../data/interval';
 import {
@@ -54,8 +54,8 @@ interface Loop {
 export const p0Catalog = {
   id: 'p0',
   catalog(): StrategyInfo[] {
-    const on = enabled('ENABLE_PAPER_P0');
-    return Object.entries(P0_LOOPS).map(([strategy, params]) => ({ strategy, enabled: on, note: on ? null : 'ENABLE_PAPER_P0 is off', params }));
+    const on = ENABLED.paperP0;
+    return Object.entries(P0_LOOPS).map(([strategy, params]) => ({ strategy, enabled: on, note: on ? null : 'ENABLED.paperP0 is off in config.ts', params }));
   },
 };
 

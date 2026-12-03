@@ -1,4 +1,4 @@
-import { enabled } from '../env';
+import { ENABLED } from '../trading/core/config';
 import type { Sql } from './sql';
 
 export const RECORDER_SQL = `
@@ -216,7 +216,7 @@ CREATE TABLE IF NOT EXISTS paper_weather_trades (
 `;
 
 export const recorderStatements = (): string[] =>
-  (enabled('ENABLE_PAPER_WEATHER') ? RECORDER_SQL + WEATHER_SQL : RECORDER_SQL).split(/;\s*\n/)
+  (ENABLED.paperWeather ? RECORDER_SQL + WEATHER_SQL : RECORDER_SQL).split(/;\s*\n/)
     .map((s) => s.trim())
     .filter(Boolean);
 

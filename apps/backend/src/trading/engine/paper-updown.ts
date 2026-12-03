@@ -1,4 +1,4 @@
-import { enabled } from '../../env';
+import { ENABLED } from '../core/config';
 import { type DomainResult, finite, type PaperContext, type PaperDomain, type StrategyInfo } from './paper';
 import { fill, stats, type FillParams, type Trade } from './events';
 import { binance1s, updownEvents } from '../data/updown';
@@ -22,7 +22,7 @@ export interface UpDownPaperReport {
 
 export const updownDomain: PaperDomain<UpDownPaperReport> = {
   id: 'updown',
-  enabled: () => enabled('ENABLE_PAPER_UPDOWN'),
+  enabled: () => ENABLED.paperUpdown,
   catalog: updownCatalog,
   run: paperUpdown,
 };
@@ -30,9 +30,9 @@ export const updownDomain: PaperDomain<UpDownPaperReport> = {
 const paperStrategies = () => updownLineup().filter((s) => UPDOWN_PAPER.includes(s.name));
 
 function updownCatalog(): StrategyInfo[] {
-  const on = enabled('ENABLE_PAPER_UPDOWN');
+  const on = ENABLED.paperUpdown;
   const shared = { asset: ASSET, period: PERIOD, ref: REF, fills: PAPER_FILLS };
-  return paperStrategies().map((s) => ({ strategy: s.name, enabled: on, note: on ? null : 'ENABLE_PAPER_UPDOWN is off', params: shared }));
+  return paperStrategies().map((s) => ({ strategy: s.name, enabled: on, note: on ? null : 'ENABLED.paperUpdown is off in config.ts', params: shared }));
 }
 
 // A day at a time so only one day of 1s reference prices is held; both sources are cached, so later runs only fetch the new day.
