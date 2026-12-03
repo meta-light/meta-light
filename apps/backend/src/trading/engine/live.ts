@@ -163,8 +163,10 @@ export async function writeOrderStats(sql: Sql, domain: string, now: number): Pr
   const stat = firsts.map((f) => {
     const trades = byStrategy.get(f.strategy)!;
     const s = stats(trades);
+    // `s.pnl` is rounded to cents, which puts a total loss on a small stake past -100%.
+    const pnl = trades.reduce((sum, t) => sum + t.pnl, 0);
     const staked = trades.reduce((sum, t) => sum + t.contracts * t.price + t.fee, 0);
-    return [domain, f.strategy, 'all', day, isoDay(f.first), s.trades, finite(s.pnl), finite(s.pnl / staked), finite(s.pnl / PAPER_CAPITAL), null, finite(s.winRate), finite(s.maxDrawdown), finite(s.sharpe), now];
+    return [domain, f.strategy, 'all', day, isoDay(f.first), s.trades, finite(s.pnl), finite(pnl / staked), finite(pnl / PAPER_CAPITAL), null, finite(s.winRate), finite(s.maxDrawdown), finite(s.sharpe), now];
   });
   return insertRows(sql, 'paper_stats', STAT_COLS, stat, upsert(STAT_KEYS, STAT_COLS));
 }
